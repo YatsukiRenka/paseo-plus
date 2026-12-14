@@ -1,0 +1,7 @@
+{
+  "id": "paseo-team-dashboard",
+  "name": "团队看板",
+  "requirements": {
+    "paseo": ">=0.21.3"
+  }
+}
