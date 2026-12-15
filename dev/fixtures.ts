@@ -1,4 +1,5 @@
 import type { PluginAgentSnapshot, PluginTheme, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
+import type { LaunchRecord } from "../shared/match";
 
 export const host = { id: "preview", label: "演示主机" };
 const params = new URLSearchParams(location.search);
@@ -29,6 +30,16 @@ export const profiles = [
   { id: "review", name: "质量审查", provider: "claude", model: "sonnet", modeId: "plan", systemPrompt: "核对验收清单。" },
   { id: "docs", name: "文档编辑", provider: "codex", model: "gpt-5-mini", modeId: "default" },
 ];
+
+const showRoles = scenario === "roles" || scenario === "roles-error" || scenario === "roles-late";
+const architect = {
+  id: "architect", name: "Architect", provider: "codex", model: "gpt-5-mini",
+  modeId: "default", thinkingOptionId: "high", systemPrompt: "划分海图模块边界。",
+};
+const fable = { ...architect, id: "fable", name: "Architect (Fable)", model: "gpt-5" };
+if (showRoles) {
+  profiles.push(architect, fable, { ...profiles[1], id: "test", name: "测试执行" });
+}
 
 function ref<K extends string>(kind: K, id: string) {
   return { kind, id, hostId: host.id, key: `${host.id}:${kind}:${id}` };
@@ -64,7 +75,30 @@ function agent(id: string, title: string, ws: PluginWorkspaceSnapshot, status: P
     } : {},
   };
 }
-export const agents = scenario === "host-empty" ? [] : [
+
+export const launches = new Map<string, LaunchRecord>();
+function roleAgents() {
+  const parent = agent("10000000-0000-4000-8000-000000000001", "布局设计", main, "running", 2, profiles[0]);
+  function child(id: string, title: string, minutes: number, model: string, systemPrompt?: string) {
+    const item = agent(id, title, main, "idle", minutes, undefined, null, parent.id);
+    launches.set(id, {
+      provider: item.provider, model, modeId: item.currentModeId ?? undefined,
+      thinkingOptionId: item.thinkingOptionId ?? undefined, systemPrompt,
+    });
+    return { ...item, model };
+  }
+  const exact = child("10000000-0000-4000-8000-000000000002", "模块设计", 3, fable.model, fable.systemPrompt);
+  if (scenario === "roles-late") exact.status = "initializing";
+  return [
+    parent,
+    exact,
+    child("10000000-0000-4000-8000-000000000003", "接口规划", 4, "gpt-5.1", architect.systemPrompt),
+    child("10000000-0000-4000-8000-000000000004", "验收核对", 5, "gpt-5", profiles[1].systemPrompt),
+    child("10000000-0000-4000-8000-000000000005", "导出预览", 6, "gpt-5"),
+  ];
+}
+
+export const agents = showRoles ? roleAgents() : scenario === "host-empty" ? [] : [
   agent("layout", "布局设计", main, "running", 2, profiles[0]),
   agent("audit", "图例审查", map, "idle", 4, profiles[1], "permission", "layout"),
   agent("colors", "配色校验", main, "idle", 7),

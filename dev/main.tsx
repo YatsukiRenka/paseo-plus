@@ -5,7 +5,7 @@ import type { PluginClientContext, PluginScreenContribution, PluginSidebarItemCo
   PluginOpenScreenInput, PluginHostNavigationActions } from '@getpaseo/plugin/client';
 import contribute from '../index.client';
 import { host, scenario, theme } from './fixtures';
-import { appendSession, finishLayout, reconnect, recover, renameProfile, renameProfileOffline } from './stubs/plugin-client';
+import { appendSession, finishInitialization, finishLayout, reconnect, recover, renameProfile, renameProfileOffline } from './stubs/plugin-client';
 
 const screens = new Map<string, PluginScreenContribution>();
 let sidebar: PluginSidebarItemContribution;
@@ -24,7 +24,7 @@ const navigation: PluginHostNavigationActions = {
   openAgent(input: Parameters<PluginHostNavigationActions['openAgent']>[0]) { visits.push(input); },
   openWorkspace(input: Parameters<PluginHostNavigationActions['openWorkspace']>[0]) { visits.push(input); },
 };
-Object.assign(window, { preview: { visits, appendSession, finishLayout, reconnect, recover, renameProfile, renameProfileOffline } });
+Object.assign(window, { preview: { visits, appendSession, finishInitialization, finishLayout, reconnect, recover, renameProfile, renameProfileOffline } });
 
 function Preview() {
   const [route, openScreen] = useState<PluginOpenScreenInput>({ screenId: 'dashboard' });

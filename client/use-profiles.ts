@@ -6,6 +6,7 @@ import type { ProfileView } from "../shared/types";
 export function useProfiles() {
   const paseo = usePaseo();
   const [attempt, setAttempt] = useState(0);
+  const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<{ data?: ProfileView[]; error?: string }>({});
 
   useEffect(() => {
@@ -21,6 +22,7 @@ export function useProfiles() {
 
     function refresh() {
       if (!active) return;
+      setRevision(n => n + 1);
       const current = ++request;
       void paseo.config.get().then(({ config }) => {
         if (active && current === request) setResult({ data: parseProfiles(config.agentProfiles) });
@@ -43,5 +45,5 @@ export function useProfiles() {
     setAttempt(n => n + 1);
   }
 
-  return { ...result, retry };
+  return { ...result, retry, revision };
 }

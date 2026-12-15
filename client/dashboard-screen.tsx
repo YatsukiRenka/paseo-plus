@@ -77,7 +77,7 @@ function TeamList({ screen, compact, data }: {
     </>;
     return (
       <View key={"a:" + agent.id} style={[row, { opacity: node.contextOnly ? 0.6 : 1, backgroundColor: active ? colors.surface2 : colors.surface1 }]}>
-        <Button theme={theme} accessibilityLabel={[title, status.text, workspace].join("，")} accessibilityState={{ selected: active }}
+        <Button theme={theme} accessibilityLabel={[title, status.text, workspace, profile].join("，")} accessibilityState={{ selected: active }}
           onPress={() => select(agent.id)} style={{ flex: 1, minHeight, justifyContent: "center", paddingLeft, paddingRight: 8 }}>
           {compact ? <>
             <View style={[row, { gap: 8 }]}>{name}<Status theme={theme} value={status} /></View>
@@ -85,9 +85,9 @@ function TeamList({ screen, compact, data }: {
           </> : <View style={[row, { gap: 8 }]}>
             <View style={{ width: tight ? 64 : 96 }}><Status theme={theme} value={status} /></View>
             {name}
-            <Text numberOfLines={1} style={[meta, { width: columnWidth }]}>{profile}</Text>
+            <Text numberOfLines={1} style={[meta, { width: tight ? 128 : 160 }]}>{profile}</Text>
             <Text numberOfLines={1} style={[meta, { width: columnWidth }]}>{agent.model || "—"}</Text>
-            <Text numberOfLines={1} style={[meta, { width: 64, textAlign: "right" }]}>{time}</Text>
+            {listWidth >= 560 && <Text numberOfLines={1} style={[meta, { width: 64, textAlign: "right" }]}>{time}</Text>}
           </View>}
         </Button>
         {!compact && <Button theme={theme} accessibilityLabel={"打开会话，" + title} disabled={!navigation}
@@ -105,7 +105,7 @@ function TeamList({ screen, compact, data }: {
         <ScrollView keyboardShouldPersistTaps="handled">{rows.map(renderRow)}</ScrollView>
       </View>
       {!compact && current && <View style={[panel, { flex: 1, minWidth: 320 }]}>
-        <AgentDetail screen={screen} agent={current.agent} agents={data.agents}
+        <AgentDetail screen={screen} agent={current.agent} profile={current.profileLabel} agents={data.agents}
           workspace={workspaces.get(current.agent.workspaceId)} select={select} />
       </View>}
     </View>
@@ -193,7 +193,8 @@ export function DashboardScreen(screen: PluginScreenProps) {
         </ScrollView>
         {toggle}
       </View>}
-      {profiles ? <ProfilesView screen={screen} agents={agents} query={filter.query} compact={compact} /> : team()}
+      {profiles ? <ProfilesView screen={screen} agents={agents} query={filter.query} compact={compact}
+        config={data.profiles} inferred={data.inferred} /> : team()}
     </View>
   );
 }

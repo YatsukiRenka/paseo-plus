@@ -1,11 +1,35 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { linkedProfile, parseProfiles, profileLabel } from "../shared/profiles.ts";
+import { hasProfileTag, linkedProfile, parseProfiles, profileLabel, usageProfileId } from "../shared/profiles.ts";
 
 const profile = { id: "design", name: "设计者", provider: "example", model: "demo" };
 const profiles = parseProfiles([profile]);
 const idKey = "auto-profile.profileId";
 const nameKey = "auto-profile.profileName";
+
+test("显式 ID 或名称阻止推断覆盖，失效 ID 不归入推断配置", () => {
+  const inferred = { kind: "exact", profileId: "other", profileName: "Architect" } as const;
+  for (const tagged of [{ metadata: { [idKey]: profile.id } }, { metadata: { [nameKey]: profile.name } }]) {
+    assert.equal(hasProfileTag(tagged), true);
+    assert.equal(profileLabel(tagged, profiles, inferred), profile.name);
+    assert.equal(usageProfileId(tagged, profiles, inferred), profile.id);
+  }
+  const stale = { metadata: { [idKey]: "old" } };
+  assert.equal(profileLabel(stale, profiles, inferred), null);
+  assert.equal(usageProfileId(stale, profiles, inferred), undefined);
+});
+
+test("精确推断计入配置，替补角色只显示标签", () => {
+  const agent = { metadata: { [nameKey]: "  " } };
+  const exact = { kind: "exact", profileId: "fable", profileName: "Architect (Fable)" } as const;
+  const role = { kind: "role", role: "Architect", substitute: true } as const;
+  assert.equal(hasProfileTag(agent), false);
+  assert.equal(profileLabel(agent, profiles, exact), exact.profileName);
+  assert.equal(usageProfileId(agent, profiles, exact), exact.profileId);
+  assert.equal(profileLabel(agent, profiles, role), "Architect · 替补模型");
+  assert.equal(usageProfileId(agent, profiles, role), undefined);
+  assert.equal(usageProfileId(agent, profiles), undefined);
+});
 
 test("空值和非数组配置返回空列表", () => {
   for (const input of [[], undefined, null, 1, "", {}, { profiles: [] }]) {

@@ -1,4 +1,5 @@
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
+import type { InferredProfile } from "./match";
 import type { ProfileView } from "./types";
 
 const modelOptions = [
@@ -52,6 +53,10 @@ export function parseProfiles(raw: unknown): ProfileView[] {
 
 type TaggedAgent = Pick<PluginAgentSnapshot, "metadata">;
 
+export function hasProfileTag(agent: TaggedAgent) {
+  return !!(text(agent.metadata?.["auto-profile.profileId"]) || text(agent.metadata?.["auto-profile.profileName"]));
+}
+
 export function linkedProfile(agent: TaggedAgent, profiles: readonly ProfileView[]) {
   const id = text(agent.metadata?.["auto-profile.profileId"]);
   if (id) return profiles.find(profile => profile.id === id);
@@ -61,6 +66,16 @@ export function linkedProfile(agent: TaggedAgent, profiles: readonly ProfileView
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-export function profileLabel(agent: TaggedAgent, profiles: readonly ProfileView[]): string | null {
-  return linkedProfile(agent, profiles)?.name ?? text(agent.metadata?.["auto-profile.profileName"]) ?? null;
+export function usageProfileId(agent: TaggedAgent, profiles: readonly ProfileView[], inferred?: InferredProfile) {
+  if (hasProfileTag(agent)) return linkedProfile(agent, profiles)?.id;
+  return inferred?.kind === "exact" ? inferred.profileId : undefined;
+}
+
+export function profileLabel(agent: TaggedAgent, profiles: readonly ProfileView[], inferred?: InferredProfile): string | null {
+  if (hasProfileTag(agent)) {
+    return linkedProfile(agent, profiles)?.name ?? text(agent.metadata?.["auto-profile.profileName"]) ?? null;
+  }
+  if (!inferred) return null;
+  if (inferred.kind === "exact") return inferred.profileName;
+  return inferred.substitute ? `${inferred.role} · 替补模型` : inferred.role;
 }

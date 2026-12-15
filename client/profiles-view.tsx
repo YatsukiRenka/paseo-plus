@@ -3,9 +3,10 @@ import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { ProviderIcon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useState, type ReactNode } from "react";
 import { Pressable, Text, View, type ViewStyle } from "react-native";
-import { linkedProfile } from "../shared/profiles";
+import type { InferredProfile } from "../shared/match";
+import { usageProfileId } from "../shared/profiles";
 import type { ProfileView } from "../shared/types";
-import { useProfiles } from "./use-profiles";
+import type { useProfiles } from "./use-profiles";
 
 const optionLabels: Record<string, string> = {
   temperature: "温度", topP: "采样概率", topK: "候选词数", maxTokens: "最大词元数",
@@ -16,6 +17,8 @@ const optionLabels: Record<string, string> = {
 interface ProfilesProps {
   screen: PluginScreenProps;
   agents: readonly PluginAgentSnapshot[];
+  config: ReturnType<typeof useProfiles>;
+  inferred: ReadonlyMap<string, InferredProfile>;
   query: string;
   compact: boolean;
 }
@@ -124,8 +127,8 @@ export function ProfilesView(props: ProfilesProps) {
   return <HostProfiles key={props.screen.host.id} {...props} />;
 }
 
-function HostProfiles({ screen, agents, query, compact }: ProfilesProps) {
-  const { data, error, retry } = useProfiles();
+function HostProfiles({ screen, agents, query, compact, config, inferred }: ProfilesProps) {
+  const { data, error, retry } = config;
   const [selectedId, select] = useState<string>();
   const { theme, host } = screen;
   const { colors, fontSize } = theme;
@@ -148,11 +151,11 @@ function HostProfiles({ screen, agents, query, compact }: ProfilesProps) {
   const usage = new Map<string, PluginAgentSnapshot[]>();
   for (const agent of agents) {
     if (agent.hostId !== host.id) continue;
-    const profile = linkedProfile(agent, data);
-    if (!profile) continue;
-    const users = usage.get(profile.id) ?? [];
+    const profileId = usageProfileId(agent, data, inferred.get(agent.id));
+    if (!profileId) continue;
+    const users = usage.get(profileId) ?? [];
     users.push(agent);
-    usage.set(profile.id, users);
+    usage.set(profileId, users);
   }
   const selected = profiles.find(p => p.id === selectedId) ?? (compact ? undefined : profiles[0]);
   const pane = { backgroundColor: colors.surface1, borderColor: colors.border, borderWidth: 1, borderRadius: 12 };

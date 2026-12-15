@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { countByStatus } from "../shared/filter.ts";
 import { buildTeamTree } from "../shared/tree.ts";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, TeamFilter, TreeNode } from "../shared/types.ts";
 
@@ -23,6 +24,17 @@ function rows(nodes: TreeNode[]) {
 test("empty input and no matches produce no groups", () => {
   assert.deepEqual(buildTeamTree([], [], [], filter), []);
   assert.deepEqual(buildTeamTree([], [workspace("main")], [agent("A")], { ...filter, query: "xyz" }), []);
+});
+
+test("团队树与状态计数按同一配置标签搜索", () => {
+  const agents = [agent("one"), agent("two")];
+  const label = (item: PluginAgentSnapshot) => item.id === "one" ? "Architect · 替补模型" : "Architect (Fable)";
+  for (const [query, expected] of [["替补模型", agents[0]], ["fable", agents[1]]] as const) {
+    const search = { ...filter, query };
+    const found = rows(buildTeamTree([], [], agents, search, label));
+    assert.deepEqual(found.map(row => row.profileLabel), [label(expected)]);
+    assert.equal(countByStatus(agents, search, [], label).all, 1);
+  }
 });
 
 test("cross-workspace child belongs only to its parent even when visited first", () => {

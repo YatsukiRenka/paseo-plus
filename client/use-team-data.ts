@@ -1,9 +1,12 @@
 import { useAgent, useAgents, useWorkspace, useWorkspaces } from "@getpaseo/plugin/client";
 import type { AgentRef, WorkspaceRef } from "@getpaseo/plugin/client";
-import { createElement, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+import { createElement, useCallback, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { countByStatus } from "../shared/filter";
+import { profileLabel } from "../shared/profiles";
 import { buildTeamTree } from "../shared/tree";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, TeamFilter } from "../shared/types";
+import { useInferredProfiles } from "./use-inferred-profiles";
+import { useProfiles } from "./use-profiles";
 
 function snapshotStore<T>() {
   const values = new Map<string, T | null>();
@@ -64,11 +67,15 @@ export function useTeamData(hostId: string, filter: TeamFilter) {
     ...workspaceRefs.map(item => createElement(WorkspaceProbe, { key: `workspace:${item.key}`, item, store: workspaceStore })),
   ], [agentRefs, workspaceRefs, agentStore, workspaceStore]);
 
+  const profiles = useProfiles();
+  const inferred = useInferredProfiles(hostId, agents, profiles.revision);
+  const label = useCallback((agent: PluginAgentSnapshot) =>
+    profileLabel(agent, profiles.data ?? [], inferred.get(agent.id)), [profiles.data, inferred]);
   const { query: search, status, showBackground } = filter;
-  const tree = useMemo(() => buildTeamTree([], workspaces, agents, { query: search, status, showBackground }),
-    [agents, workspaces, search, status, showBackground]);
-  const counts = useMemo(() => countByStatus(agents, { query: search, status: "all", showBackground }, workspaces),
-    [agents, workspaces, search, showBackground]);
+  const tree = useMemo(() => buildTeamTree([], workspaces, agents, { query: search, status, showBackground }, label),
+    [agents, workspaces, search, status, showBackground, label]);
+  const counts = useMemo(() => countByStatus(agents, { query: search, status: "all", showBackground }, workspaces, label),
+    [agents, workspaces, search, showBackground, label]);
   const loading = agentRefs.length > 0 && agents.length === 0;
-  return { tree, counts, agents, workspaces, loading, probes };
+  return { tree, counts, agents, workspaces, loading, probes, profiles, inferred, label };
 }

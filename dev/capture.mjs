@@ -10,6 +10,7 @@ const shots = fileURLToPath(new URL('../.temp/shots/', import.meta.url));
 const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const wide = { width: 1440, height: 900 };
 const medium = { width: 960, height: 700 };
+const tight = { width: 880, height: 700 };
 const compact = { width: 390, height: 844 };
 const errors = [];
 
@@ -141,9 +142,88 @@ async function check(page, url) {
   await page.getByText(/正在加载/).waitFor();
   await open(wide, 'light', 'no-state');
   await page.getByText(/当前 Paseo 版本不提供实时数据/).waitFor();
+
+  const substitute = 'Architect · 替补模型';
+  const labels = [
+    ['布局设计', '界面设计'], ['模块设计', 'Architect (Fable)'], ['接口规划', substitute],
+    ['验收核对', '未标记'], ['导出预览', '未标记'],
+  ];
+  async function checkLabels(failed = false) {
+    await chip('全部', labels.length).waitFor();
+    for (const [title, label] of labels) {
+      const expected = failed && title !== '布局设计' ? '未标记' : label;
+      const item = row(title).filter({ hasText: expected });
+      await item.waitFor();
+      assert.ok((await item.getAttribute('aria-label')).endsWith(expected), title);
+    }
+    assert.doesNotMatch(await page.locator('body').innerText(), /划分海图模块边界|核对验收清单|你是海图项目/);
+  }
+  for (const [name, viewport, theme] of [
+    ['wide-light', wide, 'light'], ['960-dark', medium, 'dark'],
+    ['880-dark', tight, 'dark'], ['compact-dark', compact, 'dark'],
+  ]) {
+    await open(viewport, theme, 'roles');
+    await checkLabels();
+    if (viewport === medium || viewport === tight) {
+      const clipped = await row('接口规划').evaluate(item => [...item.querySelectorAll('*')].some(el =>
+        /Architect|替补模型/.test(el.textContent) && el.scrollWidth > el.clientWidth));
+      assert.equal(clipped, false, `${substitute} 在 ${viewport.width} 像素下被截断`);
+    }
+    if (viewport === tight) {
+      const title = row('接口规划').getByText('接口规划', { exact: true });
+      assert.ok(await title.evaluate(el => el.scrollWidth <= el.clientWidth), '接口规划 在 880 像素下被截断');
+    }
+    await shot(`roles/${name}`);
+  }
+  await row('接口规划').click();
+  const detail = page.getByTestId('detail').filter({ hasText: substitute });
+  await detail.waitFor();
+  assert.doesNotMatch(await detail.innerText(), /划分海图模块边界/);
+  await shot('roles/detail-compact');
+
+  await open(wide, 'light', 'roles');
+  await checkLabels();
+  await search.fill('替补模型');
+  await chip('全部', 1).waitFor();
+  await row('接口规划').filter({ hasText: substitute }).waitFor();
+  await row('模块设计').waitFor({ state: 'hidden' });
+  await shot('roles/filter-substitute');
+  await search.fill('Fable');
+  await row('模块设计').waitFor();
+  await row('接口规划').waitFor({ state: 'hidden' });
+  await chip('全部', 1).waitFor();
+  await text('配置').click();
+  await row('界面设计').filter({ hasText: '使用中 1' }).waitFor();
+  await row('Architect').filter({ hasText: '使用中 0' }).waitFor();
+  await row('Architect (Fable)').filter({ hasText: '使用中 1' }).click();
+  const users = page.locator('[aria-label^="打开会话，"]');
+  async function checkUsage(count) {
+    const inList = page.getByRole('button', { name: new RegExp(`使用中 ${count}$`) });
+    const displayed = (await page.getByTestId('dashboard').innerText()).match(new RegExp(`使用中\\s*${count}\\b`, 'g'));
+    assert.equal(displayed?.length, await inList.count() + 1, `配置详情使用中 ${count}`);
+    assert.equal(await users.count(), count);
+  }
+  await page.getByRole('button', { name: '打开会话，模块设计', exact: true }).waitFor();
+  await checkUsage(1);
+  await text('划分海图模块边界。').waitFor();
+  await shot('roles/profiles-wide');
+  await row('Architect').click();
+  await users.waitFor({ state: 'hidden' });
+  await checkUsage(0);
+
+  await open(wide, 'light', 'roles-late');
+  await row('接口规划').filter({ hasText: substitute }).waitFor();
+  await row('模块设计').filter({ hasText: '启动中' }).filter({ hasText: '未标记' }).waitFor();
+  await page.evaluate(() => window.preview.finishInitialization());
+  await row('模块设计').filter({ hasText: '运行中' }).waitFor();
+  await checkLabels();
+
+  await open(wide, 'light', 'roles-error');
+  await page.waitForFunction(() => performance.getEntriesByName('preview-inference-failed').length > 0);
+  await checkLabels(true);
 }
 
-await mkdir(shots, { recursive: true });
+await mkdir(join(shots, 'roles'), { recursive: true });
 const server = await createServer({ server: { host: '127.0.0.1', port: 0 } });
 try {
   await server.listen();

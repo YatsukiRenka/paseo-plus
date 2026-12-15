@@ -1,6 +1,29 @@
 import { useMemo, useSyncExternalStore } from 'react';
-import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from '@getpaseo/plugin';
-import { agents, workspaces, profiles, scenario } from '../fixtures';
+import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, RpcInput } from '@getpaseo/plugin';
+import { inferProfilesRpc } from '../../shared/infer-rpc';
+import { inferProfile } from '../../shared/match';
+import { parseProfiles } from '../../shared/profiles';
+import { agents, launches, workspaces, profiles, scenario } from '../fixtures';
+
+async function inferProfiles(input: RpcInput<typeof inferProfilesRpc>) {
+  const { agentIds } = inferProfilesRpc.input.parse(input);
+  if (scenario === 'roles-error') {
+    performance.mark('preview-inference-failed');
+    throw new Error('演示主机无法推断配置');
+  }
+  const candidates = parseProfiles(profiles);
+  const results = agentIds.map(agentId => {
+    const pending = scenario === 'roles-late' && agents.some(a => a.id === agentId && a.status === 'initializing');
+    const record = pending ? undefined : launches.get(agentId);
+    return { agentId, match: record ? inferProfile(record, candidates) : null };
+  });
+  return inferProfilesRpc.output.parse({ results });
+}
+
+export function useRpc(contract: typeof inferProfilesRpc) {
+  if (contract !== inferProfilesRpc) throw new Error('预览仅支持配置推断');
+  return inferProfiles;
+}
 
 const listeners = new Set<() => void>();
 function subscribe(listener: () => void) {
@@ -11,6 +34,12 @@ function subscribe(listener: () => void) {
 export function finishLayout() {
   const i = agents.findIndex(a => a.id === 'layout');
   agents[i] = { ...agents[i], status: 'idle' };
+  listeners.forEach(listener => listener());
+}
+
+export function finishInitialization() {
+  const i = agents.findIndex(a => a.status === 'initializing');
+  agents[i] = { ...agents[i], status: 'running' };
   listeners.forEach(listener => listener());
 }
 

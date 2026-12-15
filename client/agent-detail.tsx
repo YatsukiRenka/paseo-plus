@@ -36,15 +36,15 @@ export function Status({ theme, value }: { theme: Theme; value: { text: string; 
 type DetailProps = {
   screen: PluginScreenProps;
   agent: PluginAgentSnapshot;
+  profile: string | null;
   agents: readonly PluginAgentSnapshot[];
   workspace?: PluginWorkspaceSnapshot;
   select: (id: string) => void;
 };
 
-export function AgentDetail({ screen, agent, agents, workspace, select }: DetailProps) {
+export function AgentDetail({ screen, agent, profile, agents, workspace, select }: DetailProps) {
   const { theme, host, navigation } = screen;
   const { colors, fontSize } = theme;
-  const name = agent.metadata["auto-profile.profileName"];
   const parent = agents.find(item => item.id === agent.parentAgentId);
   const body = { color: colors.foreground, fontSize: fontSize?.base ?? 14 };
   const caption = { color: colors.foregroundMuted, fontSize: fontSize?.sm ?? 12 };
@@ -68,7 +68,7 @@ export function AgentDetail({ screen, agent, agents, workspace, select }: Detail
         {workspace?.branch && field("分支", <Text selectable style={{ color: colors.foreground, fontSize: fontSize?.code ?? 13, fontFamily: "monospace" }}>
           {workspace.branch}{workspace.kind === "worktree" ? " · 工作树" : ""}
         </Text>)}
-        {field("配置", typeof name === "string" && name.trim() ? name : "未标记")}
+        {field("配置", profile ?? "未标记")}
         {field("提供商", agent.provider)}
         {field("模型", agent.model || "—")}
         {agent.currentModeId && field("模式", agent.currentModeId)}
@@ -98,7 +98,7 @@ export function AgentDetail({ screen, agent, agents, workspace, select }: Detail
 
 export function DetailScreen(screen: PluginScreenProps) {
   const { theme, host, params, openScreen } = screen;
-  const { agents, workspaces, probes, loading } = useTeamData(host.id, defaultFilter);
+  const { agents, workspaces, probes, loading, label } = useTeamData(host.id, defaultFilter);
   const agent = agents.find(item => item.id === params.agentId);
   const text = { color: theme.colors.foreground, fontSize: theme.fontSize?.base ?? 14 };
   return (
@@ -111,7 +111,7 @@ export function DetailScreen(screen: PluginScreenProps) {
       </Button>
       <View style={{ flex: 1, backgroundColor: theme.colors.surface1, borderColor: theme.colors.border, borderWidth: 1, borderRadius: 12 }}>
         {loading || !agent ? <Text style={[text, { padding: 16 }]}>{loading ? "正在加载…" : "此智能体已不可用。"}</Text> : (
-          <AgentDetail screen={screen} agent={agent} agents={agents} workspace={workspaces.find(ws => ws.id === agent.workspaceId)}
+          <AgentDetail screen={screen} agent={agent} profile={label(agent)} agents={agents} workspace={workspaces.find(ws => ws.id === agent.workspaceId)}
             select={agentId => openScreen({ screenId: "detail", params: { agentId } })} />
         )}
       </View>

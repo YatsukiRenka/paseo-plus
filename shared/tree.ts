@@ -10,9 +10,10 @@ function agentRoots(
   agents: readonly PluginAgentSnapshot[],
   workspaces: readonly PluginWorkspaceSnapshot[],
   filter: TeamFilter,
+  label: typeof profileName,
 ) {
   const byId = new Map(agents.map(agent => [agent.id, agent]));
-  const matches = makeSearch(filter, workspaces);
+  const matches = makeSearch(filter, workspaces, label);
   const nodes = new Map<string, AgentNode>();
   const roots: AgentNode[] = [];
   const visiting = new Set<string>();
@@ -28,7 +29,7 @@ function agentRoots(
     if (agent.background && !filter.showBackground) return ancestor;
 
     const node: AgentNode = {
-      kind: "agent", agent, profileLabel: profileName(agent), contextOnly: true, children: [],
+      kind: "agent", agent, profileLabel: label(agent), contextOnly: true, children: [],
     };
     nodes.set(agent.id, node);
     (ancestor?.children ?? roots).push(node);
@@ -48,6 +49,7 @@ export function buildTeamTree(
   workspaces: readonly PluginWorkspaceSnapshot[],
   agents: readonly PluginAgentSnapshot[],
   filter: TeamFilter,
+  label = profileName,
 ): TreeNode[] {
   const projects = new Map<string, ProjectNode>();
   const byId = new Map(workspaces.map(ws => [ws.id, ws]));
@@ -80,7 +82,7 @@ export function buildTeamTree(
     return node;
   }
 
-  const roots = agentRoots(agents, workspaces, filter);
+  const roots = agentRoots(agents, workspaces, filter, label);
   for (const node of roots) {
     const ws = byId.get(node.agent.workspaceId);
     if (ws) attach(ws);
