@@ -1,9 +1,10 @@
-import { useMemo, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, RpcInput } from '@getpaseo/plugin';
 import { inferProfilesRpc } from '../../shared/infer-rpc';
+import { usageRpc } from '../../shared/usage-rpc';
 import { inferProfile } from '../../shared/match';
 import { parseProfiles } from '../../shared/profiles';
-import { agents, launches, workspaces, profiles, scenario } from '../fixtures';
+import { agents, host, launches, workspaces, profiles, scenario, usageResult } from '../fixtures';
 
 async function inferProfiles(input: RpcInput<typeof inferProfilesRpc>) {
   const { agentIds } = inferProfilesRpc.input.parse(input);
@@ -20,9 +21,36 @@ async function inferProfiles(input: RpcInput<typeof inferProfilesRpc>) {
   return inferProfilesRpc.output.parse({ results });
 }
 
-export function useRpc(contract: typeof inferProfilesRpc) {
-  if (contract !== inferProfilesRpc) throw new Error('预览仅支持配置推断');
-  return inferProfiles;
+export const RpcHost = createContext(host.id);
+let refreshed = false;
+let unavailable = scenario === 'stats-error';
+let release: () => void;
+const pending = new Promise<void>(resolve => { release = resolve; });
+export const usage = {
+  calls: [] as { hostId: string; agentIds: string[]; time: number }[],
+  fail() { unavailable = true; },
+  resume() { unavailable = false; release(); },
+  refresh() { refreshed = true; },
+};
+
+async function readUsage(hostId: string, input: RpcInput<typeof usageRpc>) {
+  const { agentIds } = usageRpc.input.parse(input);
+  usage.calls.push({ hostId, agentIds, time: performance.now() });
+  if (unavailable) throw new Error('演示主机暂时无法读取用量');
+  const results = agentIds.map(id => usageResult(hostId, id, refreshed));
+  if (scenario === 'stats-loading' || (scenario === 'stats-composer-delay' && usage.calls.length === 1)) {
+    await pending;
+  }
+  return usageRpc.output.parse({ results });
+}
+
+export function useRpc(contract: typeof inferProfilesRpc | typeof usageRpc) {
+  const hostId = useContext(RpcHost);
+  return useCallback((input: { agentIds: string[] }) => {
+    if (contract === inferProfilesRpc) return inferProfiles(input);
+    if (contract === usageRpc) return readUsage(hostId, input);
+    throw new Error('预览不支持此 RPC');
+  }, [contract, hostId]);
 }
 
 const listeners = new Set<() => void>();

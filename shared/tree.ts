@@ -6,14 +6,31 @@ type AgentNode = Extract<TreeNode, { kind: "agent" }>;
 type WorkspaceNode = Extract<TreeNode, { kind: "workspace" }>;
 type ProjectNode = Extract<TreeNode, { kind: "project" }>;
 
+export function selectedAgent(
+  visible: readonly AgentNode[],
+  agents: readonly PluginAgentSnapshot[],
+  selected: { id: string; linkedFrom?: TeamFilter } | undefined,
+  filter: TeamFilter,
+) {
+  const row = visible.find(node => node.agent.id === selected?.id);
+  if (row) return row.agent;
+  // A parent opened from details can be outside the filtered project tree.
+  if (selected?.linkedFrom === filter) {
+    const parent = agents.find(agent => agent.id === selected.id);
+    if (parent) return parent;
+  }
+  return visible.find(node => !node.contextOnly)?.agent;
+}
+
 function agentRoots(
   agents: readonly PluginAgentSnapshot[],
-  workspaces: readonly PluginWorkspaceSnapshot[],
+  workspaces: ReadonlyMap<string, PluginWorkspaceSnapshot>,
   filter: TeamFilter,
   label: typeof profileName,
+  matches: ReturnType<typeof makeSearch>,
 ) {
   const byId = new Map(agents.map(agent => [agent.id, agent]));
-  const matches = makeSearch(filter, workspaces, label);
+  const projectId = (agent: PluginAgentSnapshot) => workspaces.get(agent.workspaceId)?.projectId;
   const nodes = new Map<string, AgentNode>();
   const roots: AgentNode[] = [];
   const visiting = new Set<string>();
@@ -24,7 +41,7 @@ function agentRoots(
     if (existing) return existing;
     visiting.add(agent.id);
     const parent = agent.parentAgentId && byId.get(agent.parentAgentId);
-    const ancestor = parent ? attach(parent) : undefined;
+    const ancestor = parent && projectId(parent) === projectId(agent) ? attach(parent) : undefined;
     visiting.delete(agent.id);
     if (agent.background && !filter.showBackground) return ancestor;
 
@@ -50,7 +67,7 @@ export function buildTeamTree(
   agents: readonly PluginAgentSnapshot[],
   filter: TeamFilter,
   label = profileName,
-): TreeNode[] {
+): ProjectNode[] {
   const projects = new Map<string, ProjectNode>();
   const byId = new Map(workspaces.map(ws => [ws.id, ws]));
   const nodes = new Map<string, WorkspaceNode>();
@@ -70,7 +87,7 @@ export function buildTeamTree(
     visiting.add(ws.id);
     const ref = ws.parentWorkspace;
     const parent = ref && !visiting.has(ref.id) && byId.get(ref.id);
-    const ancestor = parent && !parent.archivingAt ? attach(parent) : undefined;
+    const ancestor = parent && parent.projectId === ws.projectId && !parent.archivingAt ? attach(parent) : undefined;
     visiting.delete(ws.id);
     const container = ancestor && ancestor.depth < 3
       ? ancestor
@@ -82,7 +99,7 @@ export function buildTeamTree(
     return node;
   }
 
-  const roots = agentRoots(agents, workspaces, filter, label);
+  const roots = agentRoots(agents, byId, filter, label, makeSearch(filter, workspaces, label));
   for (const node of roots) {
     const ws = byId.get(node.agent.workspaceId);
     if (ws) attach(ws);

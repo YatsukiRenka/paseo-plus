@@ -1,94 +1,179 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
+import { projectReadings } from "../shared/project-usage";
+import { selectedAgent } from "../shared/tree";
 import type { TeamFilter, TreeNode } from "../shared/types";
+import { toReadings } from "../shared/usage";
 import { AgentDetail, Button, Status } from "./agent-detail";
 import { ProfilesView } from "./profiles-view";
 import { agentStatus, chips, defaultFilter, labels, relativeTime, workspaceStatus } from "./status";
+import { teamRows } from "./team-rows";
+import { formatUsage } from "./usage-format";
 import { useTeamData } from "./use-team-data";
+import { useUsage } from "./use-usage";
 
 const row = { flexDirection: "row", alignItems: "center" } as const;
+type Theme = PluginScreenProps["theme"];
 
-function flatten(nodes: TreeNode[], level = 0, childAgent = false): { node: TreeNode; level: number; childAgent: boolean }[] {
-  return nodes.flatMap(node => [
-    { node, level, childAgent }, ...flatten(node.children, node.kind === "project" ? 0 : level + 1, node.kind === "agent"),
-  ]);
+function panelStyle({ colors }: Theme) {
+  return { backgroundColor: colors.surface1, borderRadius: 12, borderWidth: 1, borderColor: colors.border, overflow: "hidden" } as const;
 }
 
-function TeamList({ screen, compact, data }: {
+function Chevron({ theme, expanded }: { theme: Theme; expanded: boolean }) {
+  return <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={16} color={theme.colors.foregroundMuted} />;
+}
+
+const loadingValues = { turnsSteps: "…", speed: "…", tokens: "…", cache: "…", label: "用量统计加载中" };
+
+function ProjectHeading({ theme, project, inline, compact, usage, expanded, onPress }: {
+  theme: Theme; project: Extract<TreeNode, { kind: "project" }>; inline: boolean; compact: boolean;
+  usage: ReturnType<typeof useUsage>; expanded: boolean; onPress: () => void;
+}) {
+  const { colors, fontSize } = theme;
+  const caption = { fontSize: fontSize?.sm ?? 12, color: colors.foregroundMuted };
+  const readings = projectReadings(project, usage.results);
+  const { known, of } = readings;
+  const partial = !usage.loading && known > 0 && known < of;
+  const values = usage.loading ? loadingValues : formatUsage(readings);
+  const retry = "用量统计暂不可用，正在重试。";
+  const label = usage.error ? retry : values.label + (partial ? `，${of} 个会话中 ${known} 个有数据` : "");
+  return (
+    <View accessibilityRole="header">
+      <Button theme={theme} accessibilityLabel={`${project.label}，项目汇总，${label}`}
+        accessibilityState={{ expanded }} aria-expanded={expanded} onPress={onPress}
+        style={[inline && row, { paddingLeft: 12, paddingRight: compact ? 8 : 40, paddingVertical: 8,
+          gap: 8, backgroundColor: colors.surface2, borderRadius: 0 }]}>
+        <View style={[row, { gap: 8 }, inline && { flex: 1 }]}>
+          <Chevron theme={theme} expanded={expanded} />
+          <Icon name="Folder" size={16} color={colors.foregroundMuted} />
+          <Text numberOfLines={1} style={{ flex: 1, fontSize: fontSize?.base ?? 14, fontWeight: "600", color: colors.foreground }}>
+            {project.label}
+          </Text>
+        </View>
+        <View style={[row, { justifyContent: "flex-end", flexWrap: "wrap", gap: 8 }]}>
+          {usage.error ? <Text style={caption}>{retry}</Text> : <>
+            {partial && <Text style={caption}>{known}/{of}</Text>}
+            <UsageRow theme={theme} values={values} headings />
+          </>}
+        </View>
+      </Button>
+    </View>
+  );
+}
+
+function UsageRow({ theme, values, headings }: { theme: Theme; values: ReturnType<typeof formatUsage>; headings?: boolean }) {
+  const { colors, fontSize } = theme;
+  const text = { textAlign: "right", fontSize: fontSize?.sm ?? 12, color: colors.foregroundMuted } as const;
+  const cell = (title: string, value: string, width: number) => (
+    <View style={{ width, flexShrink: 1, gap: 4 }}>
+      {headings && <Text style={text}>{title}</Text>}
+      <Text style={[text, { fontVariant: ["tabular-nums"] }, value !== "—" && value !== "…" && { color: colors.foreground }]}>{value}</Text>
+    </View>
+  );
+  return (
+    <View style={[row, { gap: 8, justifyContent: "flex-end", flexShrink: 1, alignItems: "flex-start" }]}>
+      {cell("轮/步", values.turnsSteps, 64)}{cell("输出速率", values.speed, 64)}
+      {cell("Token", values.tokens, 56)}{cell("缓存命中", values.cache, 48)}
+    </View>
+  );
+}
+
+function TeamList({ screen, compact, data, list, filter, toggleRow }: {
   screen: PluginScreenProps; compact: boolean; data: ReturnType<typeof useTeamData>;
+  list: ReturnType<typeof teamRows>; filter: TeamFilter; toggleRow: (key: string) => void;
 }) {
   const { theme, host, navigation } = screen;
   const { colors, fontSize } = theme;
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<{ id: string; linkedFrom?: TeamFilter }>();
   const [listWidth, setListWidth] = useState(0);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60000);
     return () => clearInterval(timer);
   }, []);
-  const rows = flatten(data.tree);
-  const visible = rows.flatMap(({ node }) => node.kind === "agent" ? [node] : []);
-  const current = visible.find(node => node.agent.id === selected) ?? visible.find(node => !node.contextOnly);
+  const { rows, visible, agentIds } = list;
+  const current = selectedAgent(visible, data.agents, selected, filter);
+  const usageIds = !compact && current && !agentIds.includes(current.id) ? [...agentIds, current.id] : agentIds;
+  const usage = useUsage(host.id, usageIds, true);
   const workspaces = new Map(data.workspaces.map(ws => [ws.id, ws]));
   const select = (agentId: string) => {
     if (compact) screen.openScreen({ screenId: "detail", params: { agentId } });
-    else setSelected(agentId);
+    else setSelected({ id: agentId, linkedFrom: agentIds.includes(agentId) ? undefined : filter });
   };
   const body = { fontSize: fontSize?.base ?? 14, color: colors.foreground };
   const meta = { fontSize: fontSize?.sm ?? 12, color: colors.foregroundMuted };
-  const panel = { backgroundColor: colors.surface1, borderRadius: 12, borderWidth: 1, borderColor: colors.border, overflow: "hidden" } as const;
+  const panel = panelStyle(theme);
   const minHeight = compact ? 44 : 36;
+  const inline = !compact && listWidth >= 1040;
   const tight = listWidth < 800;
+  const indent = listWidth < 350 ? 4 : tight ? 8 : 16;
   const columnWidth = !tight ? 160 : listWidth >= 640 ? 112 : listWidth >= 560 ? 88 : 64;
 
-  function renderRow({ node, level, childAgent }: typeof rows[number]) {
-    const paddingLeft = 12 + 16 * Math.min(level, compact || tight ? 5 : 8);
+  function renderRow({ node, key, level, childAgent, expanded }: typeof rows[number]) {
+    const paddingLeft = 12 + indent * Math.min(level, compact || tight ? 5 : 8);
+    const onPress = () => toggleRow(key);
     if (node.kind === "project") return (
-      <View key={"p:" + node.id} style={[row, { minHeight, paddingHorizontal: 12, gap: 8, backgroundColor: colors.surface2 }]}>
-        <Icon name="Folder" size={16} color={colors.foregroundMuted} />
-        <Text numberOfLines={1} style={[body, { fontWeight: "600", flex: 1 }]}>{node.label}</Text>
-      </View>
+      <ProjectHeading key={key} theme={theme} project={node} inline={listWidth >= 560} compact={compact} usage={usage}
+        expanded={expanded} onPress={onPress} />
     );
     if (node.kind === "workspace") {
       const { ws } = node;
+      const status = workspaceStatus(ws, colors);
+      const branch = ws.branch !== ws.name && ws.branch;
       return (
-        <View key={"w:" + ws.id} style={[row, { minHeight, gap: 8, paddingLeft, paddingRight: 12, borderBottomWidth: 1, borderColor: colors.border }]}>
-          <Icon name="FolderOpen" size={16} color={colors.foregroundMuted} />
+        <Button key={key} theme={theme} accessibilityLabel={[ws.name, branch, status.text].filter(Boolean).join("，")}
+          accessibilityState={{ expanded }} aria-expanded={expanded} onPress={onPress}
+          style={[row, { minHeight, gap: 8, paddingLeft, paddingRight: 12, borderBottomWidth: 1, borderColor: colors.border, borderRadius: 0 }]}>
+          <Chevron theme={theme} expanded={expanded} />
+          <Icon name={expanded ? "FolderOpen" : "Folder"} size={16} color={colors.foregroundMuted} />
           <Text numberOfLines={1} style={[body, { fontWeight: "600", flexShrink: 1 }]}>{ws.name}</Text>
-          {!!ws.branch && ws.branch !== ws.name && <Text numberOfLines={1} style={[meta, { flexShrink: 1, fontFamily: "monospace", fontSize: fontSize?.code ?? 13 }]}>{ws.branch}</Text>}
+          {!!branch && <Text numberOfLines={1} style={[meta, { flexShrink: 1, fontFamily: "monospace", fontSize: fontSize?.code ?? 13 }]}>{branch}</Text>}
           {ws.kind === "worktree" && <Text style={[meta, { backgroundColor: colors.surface2, borderRadius: 4, paddingHorizontal: 4 }]}>工作树</Text>}
           <View style={{ flexGrow: 1 }} />
-          <Status theme={theme} value={workspaceStatus(ws, colors)} />
-        </View>
+          <Status theme={theme} value={status} />
+        </Button>
       );
     }
     const { agent } = node;
-    const active = !compact && agent.id === current?.agent.id;
+    const active = !compact && agent.id === current?.id;
     const title = agent.title || "未命名";
     const status = agentStatus(agent, colors);
     const workspace = workspaces.get(agent.workspaceId)?.name || agent.workspaceId;
     const profile = node.profileLabel || "未标记";
     const time = relativeTime(agent.lastActivityAt, now);
+    const values = usage.loading
+      ? loadingValues
+      : formatUsage(toReadings(usage.results.get(agent.id)?.stats ?? null));
+    const stats = <UsageRow theme={theme} values={values} />;
     const name = <>
       {childAgent && <Icon name="CornerDownRight" size={16} color={colors.foregroundMuted} />}
       <Text numberOfLines={1} style={[body, { flex: 1 }]}>{title}</Text>
     </>;
+    const slot = { width: compact ? 32 : 24, alignSelf: "stretch" } as const;
     return (
-      <View key={"a:" + agent.id} style={[row, { opacity: node.contextOnly ? 0.6 : 1, backgroundColor: active ? colors.surface2 : colors.surface1 }]}>
-        <Button theme={theme} accessibilityLabel={[title, status.text, workspace, profile].join("，")} accessibilityState={{ selected: active }}
-          onPress={() => select(agent.id)} style={{ flex: 1, minHeight, justifyContent: "center", paddingLeft, paddingRight: 8 }}>
+      <View key={key} style={[row, { paddingLeft, opacity: node.contextOnly ? 0.6 : 1, backgroundColor: active ? colors.surface2 : colors.surface1 }]}>
+        {node.children.length > 0 ? <Button theme={theme} accessibilityState={{ expanded }} aria-expanded={expanded} onPress={onPress}
+          accessibilityLabel={`${expanded ? "收起" : "展开"} ${title} 的子智能体`}
+          style={[slot, { alignItems: "center", justifyContent: inline ? "center" : "flex-start", paddingTop: compact ? 8 : inline ? 0 : 12 }]}>
+          <Chevron theme={theme} expanded={expanded} />
+        </Button> : <View style={slot} />}
+        <Button theme={theme} accessibilityLabel={[title, status.text, workspace, profile, values.label].join("，")}
+          accessibilityState={{ selected: active }} aria-selected={active}
+          onPress={() => select(agent.id)} style={{ flex: 1, minHeight: compact ? 64 : inline ? 36 : 52, justifyContent: "center", paddingRight: 8 }}>
           {compact ? <>
             <View style={[row, { gap: 8 }]}>{name}<Status theme={theme} value={status} /></View>
             <Text numberOfLines={1} style={meta}>{profile} · {agent.model || "—"} · {time}</Text>
           </> : <View style={[row, { gap: 8 }]}>
-            <View style={{ width: tight ? 64 : 96 }}><Status theme={theme} value={status} /></View>
+            <View style={{ minWidth: tight ? 48 : 96 }}><Status theme={theme} value={status} /></View>
             {name}
             <Text numberOfLines={1} style={[meta, { width: tight ? 128 : 160 }]}>{profile}</Text>
             <Text numberOfLines={1} style={[meta, { width: columnWidth }]}>{agent.model || "—"}</Text>
             {listWidth >= 560 && <Text numberOfLines={1} style={[meta, { width: 64, textAlign: "right" }]}>{time}</Text>}
+            {inline && stats}
           </View>}
+          {!inline && stats}
         </Button>
         {!compact && <Button theme={theme} accessibilityLabel={"打开会话，" + title} disabled={!navigation}
           onPress={() => navigation?.openAgent({ agentId: agent.id, serverId: host.id })}
@@ -105,8 +190,8 @@ function TeamList({ screen, compact, data }: {
         <ScrollView keyboardShouldPersistTaps="handled">{rows.map(renderRow)}</ScrollView>
       </View>
       {!compact && current && <View style={[panel, { flex: 1, minWidth: 320 }]}>
-        <AgentDetail screen={screen} agent={current.agent} profile={current.profileLabel} agents={data.agents}
-          workspace={workspaces.get(current.agent.workspaceId)} select={select} />
+        <AgentDetail screen={screen} agent={current} profile={data.label(current)} agents={data.agents}
+          workspace={workspaces.get(current.workspaceId)} select={select} usage={usage} />
       </View>}
     </View>
   );
@@ -122,6 +207,22 @@ export function DashboardScreen(screen: PluginScreenProps) {
   const compact = layout.compact || narrow;
   const data = useTeamData(host.id, filter);
   const { counts, agents, probes, loading } = data;
+  const [normal, setNormal] = useState(() => new Set<string>());
+  const [filtered, setFiltered] = useState(() => new Set<string>());
+  useEffect(() => setNormal(new Set()), [host.id]);
+  useEffect(() => setFiltered(new Set()), [host.id, filter.query, filter.status]);
+  const filtering = filter.query.trim() !== "" || filter.status !== "all";
+  const collapsed = filtering ? filtered : normal;
+  const list = useMemo(() => teamRows(data.tree, collapsed), [data.tree, collapsed]);
+  function toggleRow(key: string) {
+    const setCollapsed = filtering ? setFiltered : setNormal;
+    setCollapsed(previous => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
   const body = { color: colors.foreground, fontSize: fontSize?.base ?? 14 };
   const search = (
     <View style={[row, { flex: compact ? undefined : 2, minHeight: compact ? 44 : 36, paddingHorizontal: 12, gap: 8,
@@ -166,7 +267,7 @@ export function DashboardScreen(screen: PluginScreenProps) {
         </Button>
       </View>
     );
-    return <TeamList screen={screen} compact={compact} data={data} />;
+    return <TeamList screen={screen} compact={compact} data={data} list={list} filter={filter} toggleRow={toggleRow} />;
   }
   return (
     <View onLayout={event => setNarrow(event.nativeEvent.layout.width < 880)}

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { countByStatus } from "../shared/filter.ts";
-import { buildTeamTree } from "../shared/tree.ts";
+import { projectReadings } from "../shared/project-usage.ts";
+import { buildTeamTree, selectedAgent } from "../shared/tree.ts";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, TeamFilter, TreeNode } from "../shared/types.ts";
 
 const filter: TeamFilter = { query: "", status: "all", showBackground: false };
@@ -59,6 +60,67 @@ test("orphan sessions survive missing parents and workspace snapshots", () => {
   const agents = [agent("A", "main", { parentAgentId: "gone" }), agent("B", "gone")];
   const tree = buildTeamTree([], [workspace("main")], agents, filter);
   assert.deepEqual(rows(tree).map(row => row.agent.id), ["A", "B"]);
+});
+
+test("同名项目按工作区归属分组，跨项目工作树和子会话各自成为根", () => {
+  const ws = [workspace("main"), { ...workspace("fork", "main"), projectId: "q" }];
+  const agents = [
+    agent("child", "fork", { parentAgentId: "parent", status: "running" }),
+    agent("local", "fork"), agent("parent"),
+  ];
+  const tree = buildTeamTree([], ws, agents, filter);
+  assert.deepEqual(tree.map(project => rows([project]).map(row => row.agent.id)), [["child", "local"], ["parent"]]);
+  const fork = tree[0].children[0];
+  assert.ok(fork.kind === "workspace" && fork.ws.id === "fork" && fork.depth === 0);
+
+  const running = { ...filter, status: "running" } as const;
+  const selected = buildTeamTree([], ws, agents, running);
+  assert.equal(selected.length, 1);
+  assert.ok(selected[0].kind === "project" && selected[0].id === "q");
+  assert.deepEqual(rows(selected).map(row => row.agent.id), ["child"]);
+  assert.equal(rows(selected)[0].agent.parentAgentId, "parent");
+  const link = { id: "parent", linkedFrom: running };
+  assert.equal(selectedAgent(rows(tree), agents, { id: "parent" }, filter)?.id, "parent");
+  assert.equal(selectedAgent(rows(selected), agents, link, running)?.id, "parent");
+  assert.equal(selectedAgent(rows(selected), agents, link, { ...running, query: "child" })?.id, "child");
+  assert.equal(selectedAgent(rows(selected), [agents[0]], link, running)?.id, "child");
+});
+
+test("工作区缺失时父子会话不借用对方的项目", () => {
+  const agents = [
+    agent("one"), agent("two", "gone", { parentAgentId: "one" }),
+    agent("three", "main", { parentAgentId: "two" }),
+  ];
+  const tree = buildTeamTree([], [workspace("main")], agents, filter);
+  assert.deepEqual(tree.map(project => rows([project]).map(row => row.agent.id)), [["one", "three"], ["two"]]);
+  assert.ok(tree[1].kind === "project" && tree[1].label === "工作区不可用");
+});
+
+test("项目汇总仅计入匹配成员，按会话去重并保留部分覆盖", () => {
+  const ws = [workspace("main"), workspace("feature", "main"), { ...workspace("other"), projectId: "q" }];
+  const agents = [
+    agent("parent"),
+    agent("match", "feature", { parentAgentId: "parent", status: "running" }),
+    agent("match-copy", "main", { status: "running" }),
+    agent("match-missing", "main", { status: "running" }),
+    agent("other-title", "main", { status: "running" }),
+    agent("match-idle"), agent("match-bg", "main", { background: true, status: "running" }),
+    agent("match-other", "other", { parentAgentId: "match", status: "running" }),
+  ];
+  const results = new Map(agents.filter(a => a.id !== "match-missing").map(({ id }) => [id, {
+    agentId: id, sessionKey: id === "match-copy" ? "match" : id,
+    stats: { turns: 1, steps: 2, input: id === "match-other" ? 80 : 10, cached: 5, output: 2,
+      timedOutput: 2, durationMs: 1000, estimated: false },
+  }]));
+  const search = { ...filter, query: "match", status: "running" } as const;
+  const [first, second] = buildTeamTree([], ws, agents, search);
+  assert.equal(rows([first])[0].contextOnly, true);
+  const { known, of, total } = projectReadings(first, results);
+  assert.deepEqual({ known, of, total }, { known: 1, of: 2, total: 12 });
+  assert.equal(projectReadings(second, results).total, 82);
+  assert.equal(projectReadings(first, new Map()).total, null);
+  const [withBackground] = buildTeamTree([], ws, agents, { ...search, showBackground: true });
+  assert.equal(projectReadings(withBackground, results).total, 24);
 });
 
 test("hidden background parent does not hide its foreground child", () => {

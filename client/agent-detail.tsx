@@ -4,7 +4,10 @@ import { useState, type ReactNode } from "react";
 import { Pressable, Text, View, type PressableProps } from "react-native";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "../shared/types";
 import { agentStatus, defaultFilter } from "./status";
+import { UsageDetail } from "./usage-detail";
+import { usageDetails } from "./usage-format";
 import { useTeamData } from "./use-team-data";
+import { useUsage } from "./use-usage";
 
 type Theme = PluginScreenProps["theme"];
 
@@ -39,10 +42,11 @@ type DetailProps = {
   profile: string | null;
   agents: readonly PluginAgentSnapshot[];
   workspace?: PluginWorkspaceSnapshot;
+  usage: ReturnType<typeof useUsage>;
   select: (id: string) => void;
 };
 
-export function AgentDetail({ screen, agent, profile, agents, workspace, select }: DetailProps) {
+export function AgentDetail({ screen, agent, profile, agents, workspace, usage, select }: DetailProps) {
   const { theme, host, navigation } = screen;
   const { colors, fontSize } = theme;
   const parent = agents.find(item => item.id === agent.parentAgentId);
@@ -92,6 +96,8 @@ export function AgentDetail({ screen, agent, profile, agents, workspace, select 
         </Button>
       </View>
       {!navigation && <Text style={caption}>当前版本不支持跳转</Text>}
+      <UsageDetail theme={theme} loading={usage.loading} error={usage.error}
+        details={usageDetails(usage.results.get(agent.id)?.stats ?? null)} />
     </ScrollView>
   );
 }
@@ -100,6 +106,7 @@ export function DetailScreen(screen: PluginScreenProps) {
   const { theme, host, params, openScreen } = screen;
   const { agents, workspaces, probes, loading, label } = useTeamData(host.id, defaultFilter);
   const agent = agents.find(item => item.id === params.agentId);
+  const usage = useUsage(host.id, agent ? [agent.id] : [], true);
   const text = { color: theme.colors.foreground, fontSize: theme.fontSize?.base ?? 14 };
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.surface0, padding: 12, gap: 8 }}>
@@ -112,7 +119,7 @@ export function DetailScreen(screen: PluginScreenProps) {
       <View style={{ flex: 1, backgroundColor: theme.colors.surface1, borderColor: theme.colors.border, borderWidth: 1, borderRadius: 12 }}>
         {loading || !agent ? <Text style={[text, { padding: 16 }]}>{loading ? "正在加载…" : "此智能体已不可用。"}</Text> : (
           <AgentDetail screen={screen} agent={agent} profile={label(agent)} agents={agents} workspace={workspaces.find(ws => ws.id === agent.workspaceId)}
-            select={agentId => openScreen({ screenId: "detail", params: { agentId } })} />
+            usage={usage} select={agentId => openScreen({ screenId: "detail", params: { agentId } })} />
         )}
       </View>
     </View>

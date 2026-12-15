@@ -5,6 +5,7 @@ import {
   useAgent, useAgents, useWorkspace, useWorkspaces,
 } from "@getpaseo/plugin/client";
 import { DashboardScreen } from "./client/dashboard-screen";
+import { ComposerStats } from "./client/composer-stats";
 import { DetailScreen } from "./client/agent-detail";
 import { SidebarItem, AttentionCount } from "./client/sidebar-item";
 
@@ -48,6 +49,7 @@ export default function contribute(client: PluginClientContext) {
     client.addScreen({ id: "dashboard", title: "团队看板", Component: withClientState(DashboardScreen) }),
     client.addScreen({ id: "detail", title: "智能体详情", Component: withClientState(DetailScreen) }),
     client.addSidebarHeaderItem({ id: "dashboard", title: "团队看板", Component: Sidebar }),
+    client.addComposerPillItem({ id: "session-stats", title: "当前会话用量", Component: ComposerStats }),
   ];
   return async () => {
     for (const remove of removers.reverse()) await remove();

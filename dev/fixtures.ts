@@ -1,5 +1,6 @@
 import type { PluginAgentSnapshot, PluginTheme, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import type { LaunchRecord } from "../shared/match";
+import type { UsageResult, UsageStats } from "../shared/usage";
 
 export const host = { id: "preview", label: "演示主机" };
 const params = new URLSearchParams(location.search);
@@ -58,8 +59,10 @@ function workspace(id: string, name: string, branch: string, projectId: string,
 }
 const main = workspace("main", "主工作区", "main", "atlas", "running");
 const map = workspace("map", "地图面板", "feat/map", "atlas", "attention", main.id);
-const guide = workspace("guide", "指南", "docs", "guide", "done");
+const guide = workspace("guide", "指南", "docs", "guide", "done", scenario?.startsWith("stats") ? main.id : undefined);
+const archive = workspace("archive", "存档", "archive", "archive", "done");
 export const workspaces = scenario === "host-empty" ? [] : [main, map, guide];
+if (scenario === "stats-boundaries") workspaces.push(archive);
 
 function agent(id: string, title: string, ws: PluginWorkspaceSnapshot, status: PluginAgentSnapshot["status"],
   minutes: number, profile?: typeof profiles[number], attentionReason: PluginAgentSnapshot["attentionReason"] = null,
@@ -98,7 +101,59 @@ function roleAgents() {
   ];
 }
 
-export const agents = showRoles ? roleAgents() : scenario === "host-empty" ? [] : [
+export const otherHost = { id: "second", label: "第二主机" };
+const layout = { ...agent("20000000-0000-4000-8000-000000000001", "布局设计", main, "running", 2),
+  provider: "antigravity", model: "gemini-3-pro" };
+const audit = agent("20000000-0000-4000-8000-000000000002", "图例审查", map, "idle", 4, profiles[1], null, layout.id);
+const colors = { ...agent("20000000-0000-4000-8000-000000000003", "配色校验", map, "idle", 7, undefined, null, audit.id),
+  provider: "pi" };
+const docs = agent("20000000-0000-4000-8000-000000000004", "使用说明", guide, "idle", 8, profiles[2], null, layout.id);
+export const sessions = [layout, audit, colors, docs];
+if (scenario === "stats-deep") {
+  const nested = workspace("legend", "图例", "feat/legend", "atlas", "running", map.id);
+  workspaces.push(nested);
+  sessions[0] = { ...layout, workspace: nested.ref, workspaceId: nested.id, cwd: nested.directory };
+}
+const readings = new Map<string, UsageStats>([
+  [layout.id, { turns: 12, steps: 38, input: 1000000, cached: 870000, uncached: 120000, cacheWrite: 10000,
+    output: 240512, timedOutput: 4200, durationMs: 100000, timing: "decode", estimated: false,
+    modelMs: 125000, ttftMs: 650, ttftScope: "step" }],
+  [audit.id, { turns: 4, steps: 9, input: 200000, cached: 100000, uncached: 95000, cacheWrite: 5000,
+    output: 12000, timedOutput: 1500, durationMs: 200000, timing: "response", estimated: true,
+    modelMs: 200000, toolMs: 32000 }],
+  [colors.id, { turns: 2, steps: 3, input: 50000, cached: 30000, uncached: 18000, cacheWrite: 2000,
+    output: 8000, timedOutput: 1100, durationMs: 100000, timing: "response", estimated: false,
+    modelMs: 100000, toolMs: 4500 }],
+  [docs.id, { turns: 5, steps: 11, input: 36000, cached: 27000, uncached: 9000, output: 4500,
+    timedOutput: 4500, durationMs: 150000, timing: "turn", estimated: true,
+    ttftMs: 850, ttftScope: "turn", toolMs: 24000, toolEstimated: true }],
+]);
+
+const mirror = agent("20000000-0000-4000-8000-000000000005", "说明副本", guide, "idle", 9, profiles[2]);
+if (scenario === "stats-boundaries") {
+  const archived = agent("20000000-0000-4000-8000-000000000006", "归档校对", archive, "idle", 10);
+  const missing = workspace("missing", "离线", "main", "missing", "done");
+  const offline = agent("20000000-0000-4000-8000-000000000007", "离线检查", missing, "idle", 11, profiles[2], null, layout.id);
+  const helper = agent("20000000-0000-4000-8000-000000000008", "后台索引", main, "running", 1, profiles[2]);
+  sessions.push(mirror, archived, offline, { ...helper, background: true });
+  readings.set(archived.id, readings.get(colors.id)!);
+  readings.set(offline.id, readings.get(docs.id)!);
+  readings.set(helper.id, readings.get(docs.id)!);
+}
+
+export function usageResult(hostId: string, agentId: string, refreshed: boolean): UsageResult {
+  const source = hostId === otherHost.id && agentId === layout.id ? colors.id : agentId === mirror.id ? docs.id : agentId;
+  const missing = scenario === "stats-unknown" || scenario === "stats-composer-unknown" ||
+    (scenario === "stats-partial" && source === colors.id);
+  const stats = missing ? null : readings.get(source);
+  if (!stats) return { agentId, sessionKey: null, stats: null };
+  return {
+    agentId, sessionKey: hostId + "-" + source,
+    stats: refreshed && source === layout.id ? { ...stats, turns: 13, steps: 40, output: 260512 } : stats,
+  };
+}
+
+export const agents = scenario?.startsWith("stats") ? sessions : showRoles ? roleAgents() : scenario === "host-empty" ? [] : [
   agent("layout", "布局设计", main, "running", 2, profiles[0]),
   agent("audit", "图例审查", map, "idle", 4, profiles[1], "permission", "layout"),
   agent("colors", "配色校验", main, "idle", 7),
