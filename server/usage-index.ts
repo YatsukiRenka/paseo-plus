@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
-import type { PaseoAgent } from "@getpaseo/client";
 import type { UsageResult, UsageStats } from "../shared/usage.ts";
 import type { Session } from "./usage-files.ts";
 
-type Agent = Pick<PaseoAgent, "id" | "provider" | "cwd" | "persistence">;
+type Agent = {
+  id: string;
+  provider: string;
+  cwd: string;
+  persistence: { provider: string; sessionId: string; nativeHandle?: string } | null;
+};
 type Page = { entries: { agent: Agent }[]; pageInfo: { nextCursor: string | null } };
 type List = (cursor?: string) => Promise<Page>;
 type Target = Session | { provider: "antigravity"; id: string };
