@@ -1,0 +1,27 @@
+import { useAgents, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { SidebarRow } from "@getpaseo/plugin/client/ui";
+import type { ReactNode } from "react";
+import { Text } from "react-native";
+
+export function AttentionCount({ host, theme }: PluginSidebarItemProps) {
+  const count = useAgents({ hosts: [host.id], where: agent => agent.requiresAttention }).length;
+  if (!count) return null;
+  return (
+    <Text accessibilityLabel={`需要关注 ${count}`} style={{
+      color: theme.colors.statusWarning, backgroundColor: theme.colors.surface2,
+      fontSize: theme.fontSize?.sm ?? 12, fontWeight: "600", paddingHorizontal: 8, borderRadius: 12,
+    }}>{count}</Text>
+  );
+}
+
+export function SidebarItem({ currentScreen, openScreen, trailing }: PluginSidebarItemProps & { trailing: ReactNode }) {
+  return (
+    <SidebarRow
+      icon="UsersRound"
+      label="团队看板"
+      active={currentScreen?.screenId === "dashboard"}
+      trailing={trailing}
+      onPress={() => openScreen({ screenId: "dashboard" })}
+    />
+  );
+}

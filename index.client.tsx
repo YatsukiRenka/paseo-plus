@@ -1,0 +1,55 @@
+import { Component, type ReactNode } from "react";
+import { Text, View } from "react-native";
+import {
+  type PluginClientContext, type PluginScreenProps, type PluginSidebarItemProps,
+  useAgent, useAgents, useWorkspace, useWorkspaces,
+} from "@getpaseo/plugin/client";
+import { DashboardScreen } from "./client/dashboard-screen";
+import { DetailScreen } from "./client/agent-detail";
+import { SidebarItem, AttentionCount } from "./client/sidebar-item";
+
+class ClientState extends Component<{ children: ReactNode; unavailable: ReactNode }> {
+  state = { missing: !useAgent || !useAgents || !useWorkspace || !useWorkspaces };
+
+  static getDerivedStateFromError(error: unknown) {
+    if (!(error instanceof Error) || error.message !== "Plugin state hooks must run inside a plugin host") throw error;
+    return { missing: true };
+  }
+
+  render() {
+    return this.state.missing ? this.props.unavailable : this.props.children;
+  }
+}
+
+function withClientState(Screen: typeof DashboardScreen) {
+  return function ScreenWithState(props: PluginScreenProps) {
+    const { colors, fontSize } = props.theme;
+    const unavailable = (
+      <View style={{ flex: 1, padding: 24, backgroundColor: colors.surface0 }}>
+        <Text style={{ color: colors.foreground, fontSize: fontSize?.base ?? 14 }}>
+          当前 Paseo 版本不提供实时数据，请升级到 0.21.3 或更高版本。
+        </Text>
+      </View>
+    );
+    return <ClientState key={props.host.id} unavailable={unavailable}><Screen {...props} /></ClientState>;
+  };
+}
+
+function Sidebar(props: PluginSidebarItemProps) {
+  return (
+    <SidebarItem {...props} trailing={
+      <ClientState key={props.host.id} unavailable={null}><AttentionCount {...props} /></ClientState>
+    } />
+  );
+}
+
+export default function contribute(client: PluginClientContext) {
+  const removers = [
+    client.addScreen({ id: "dashboard", title: "团队看板", Component: withClientState(DashboardScreen) }),
+    client.addScreen({ id: "detail", title: "智能体详情", Component: withClientState(DetailScreen) }),
+    client.addSidebarHeaderItem({ id: "dashboard", title: "团队看板", Component: Sidebar }),
+  ];
+  return async () => {
+    for (const remove of removers.reverse()) await remove();
+  };
+}

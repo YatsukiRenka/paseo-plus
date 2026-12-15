@@ -1,0 +1,120 @@
+import type { PluginScreenProps } from "@getpaseo/plugin/client";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { useState, type ReactNode } from "react";
+import { Pressable, Text, View, type PressableProps } from "react-native";
+import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "../shared/types";
+import { agentStatus, defaultFilter } from "./status";
+import { useTeamData } from "./use-team-data";
+
+type Theme = PluginScreenProps["theme"];
+
+export function Button({ theme, style, ...props }: PressableProps & { theme: Theme }) {
+  const [focus, setFocus] = useState(false);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      {...props}
+      onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
+      style={state => [
+        { borderRadius: 8, opacity: props.disabled ? 0.5 : state.pressed ? 0.7 : 1 },
+        typeof style === "function" ? style(state) : style,
+        focus && { outlineWidth: 2, outlineColor: theme.colors.accent, outlineOffset: -2, outlineStyle: "solid" },
+      ]}
+    />
+  );
+}
+
+export function Status({ theme, value }: { theme: Theme; value: { text: string; color: string } }) {
+  return (
+    <View style={{ flexDirection: "row", gap: 4, alignItems: "center" }}>
+      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: value.color }} />
+      <Text style={{ fontSize: theme.fontSize?.sm ?? 12, color: theme.colors.foreground }}>{value.text}</Text>
+    </View>
+  );
+}
+
+type DetailProps = {
+  screen: PluginScreenProps;
+  agent: PluginAgentSnapshot;
+  agents: readonly PluginAgentSnapshot[];
+  workspace?: PluginWorkspaceSnapshot;
+  select: (id: string) => void;
+};
+
+export function AgentDetail({ screen, agent, agents, workspace, select }: DetailProps) {
+  const { theme, host, navigation } = screen;
+  const { colors, fontSize } = theme;
+  const name = agent.metadata["auto-profile.profileName"];
+  const parent = agents.find(item => item.id === agent.parentAgentId);
+  const body = { color: colors.foreground, fontSize: fontSize?.base ?? 14 };
+  const caption = { color: colors.foregroundMuted, fontSize: fontSize?.sm ?? 12 };
+  const field = (label: string, value: ReactNode) => (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 36 }}>
+      <Text style={[caption, { width: 88 }]}>{label}</Text>
+      <View style={{ flex: 1 }}>{typeof value === "string" ? <Text selectable style={body}>{value}</Text> : value}</View>
+    </View>
+  );
+  const action = { flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 } as const;
+  return (
+    <ScrollView contentContainerStyle={{ padding: 16, gap: 16 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        <Text selectable style={{ flex: 1, color: colors.foreground, fontSize: fontSize?.lg ?? 16, fontWeight: "600" }}>
+          {agent.title || "未命名"}
+        </Text>
+        <Status theme={theme} value={agentStatus(agent, colors)} />
+      </View>
+      <View style={{ borderTopWidth: 1, borderColor: colors.border, paddingTop: 12 }}>
+        {field("工作区", workspace?.name || agent.workspaceId)}
+        {workspace?.branch && field("分支", <Text selectable style={{ color: colors.foreground, fontSize: fontSize?.code ?? 13, fontFamily: "monospace" }}>
+          {workspace.branch}{workspace.kind === "worktree" ? " · 工作树" : ""}
+        </Text>)}
+        {field("配置", typeof name === "string" && name.trim() ? name : "未标记")}
+        {field("提供商", agent.provider)}
+        {field("模型", agent.model || "—")}
+        {agent.currentModeId && field("模式", agent.currentModeId)}
+        {agent.thinkingOptionId && field("思考强度", agent.thinkingOptionId)}
+        {parent && field("父级", <Button theme={theme} onPress={() => select(parent.id)}
+          style={{ flexDirection: "row", alignItems: "center", minHeight: 36 }}>
+          <Text style={[body, { flexShrink: 1 }]}>{parent.title || "未命名"}</Text>
+          <Icon name="ChevronRight" size={16} color={colors.foregroundMuted} />
+        </Button>)}
+      </View>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <Button theme={theme} disabled={!navigation} style={[action, { backgroundColor: colors.accent }]}
+          onPress={() => navigation?.openAgent({ agentId: agent.id, serverId: host.id })}>
+          <Icon name="ExternalLink" size={16} color={colors.accentForeground} />
+          <Text style={[body, { color: colors.accentForeground }]}>打开会话</Text>
+        </Button>
+        <Button theme={theme} disabled={!navigation} style={[action, { borderWidth: 1, borderColor: colors.border }]}
+          onPress={() => navigation?.openWorkspace({ workspaceId: agent.workspaceId, serverId: host.id })}>
+          <Icon name="FolderOpen" size={16} color={colors.foreground} />
+          <Text style={body}>打开工作区</Text>
+        </Button>
+      </View>
+      {!navigation && <Text style={caption}>当前版本不支持跳转</Text>}
+    </ScrollView>
+  );
+}
+
+export function DetailScreen(screen: PluginScreenProps) {
+  const { theme, host, params, openScreen } = screen;
+  const { agents, workspaces, probes, loading } = useTeamData(host.id, defaultFilter);
+  const agent = agents.find(item => item.id === params.agentId);
+  const text = { color: theme.colors.foreground, fontSize: theme.fontSize?.base ?? 14 };
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.colors.surface0, padding: 12, gap: 8 }}>
+      {probes}
+      <Button theme={theme} onPress={() => openScreen({ screenId: "dashboard" })}
+        style={{ flexDirection: "row", alignItems: "center", alignSelf: "flex-start", minHeight: 44, gap: 4 }}>
+        <Icon name="ArrowLeft" size={16} color={theme.colors.foreground} />
+        <Text style={text}>返回团队看板</Text>
+      </Button>
+      <View style={{ flex: 1, backgroundColor: theme.colors.surface1, borderColor: theme.colors.border, borderWidth: 1, borderRadius: 12 }}>
+        {loading || !agent ? <Text style={[text, { padding: 16 }]}>{loading ? "正在加载…" : "此智能体已不可用。"}</Text> : (
+          <AgentDetail screen={screen} agent={agent} agents={agents} workspace={workspaces.find(ws => ws.id === agent.workspaceId)}
+            select={agentId => openScreen({ screenId: "detail", params: { agentId } })} />
+        )}
+      </View>
+    </View>
+  );
+}
