@@ -4,7 +4,12 @@ import { directoryActivity, type HostActivity } from "../shared/activity";
 import type { DirectoryActivity } from "../shared/types";
 import type { HostSummary } from "../shared/visibility";
 
-async function observe(hostId: string, signal: AbortSignal, publish: (value: HostActivity) => void) {
+async function observe(
+  hostId: string,
+  signal: AbortSignal,
+  publish: (value: HostActivity) => void,
+  setReady: (ready: boolean) => void,
+) {
   const agents = getPaseoClient(hostId).agents;
   const options = {
     signal, filter: { statuses: ["idle", "initializing", "running", "error"] },
@@ -44,9 +49,19 @@ async function observe(hostId: string, signal: AbortSignal, publish: (value: Hos
         if (value) flags.set(agent.id, value);
       }
       publish(flags);
-      if (cursor && seen) void more(cursor, seen).catch(error => {
-        if (!signal.aborted && loading === seen) console.warn("会话目录分页失败", hostId, error);
-      }).finally(() => { if (loading === seen) loading = undefined; });
+      if (cursor && seen) {
+        setReady(false);
+        void more(cursor, seen).then(() => {
+          if (!signal.aborted && loading === seen) setReady(true);
+        }).catch(error => {
+          if (!signal.aborted && loading === seen) {
+            setReady(false);
+            console.warn("会话目录分页失败", hostId, error);
+          }
+        }).finally(() => { if (loading === seen) loading = undefined; });
+      } else {
+        setReady(true);
+      }
     },
     update(message) {
       if (signal.aborted || message.type !== "agent_update") return;
@@ -64,6 +79,7 @@ async function observe(hostId: string, signal: AbortSignal, publish: (value: Hos
       if (signal.aborted) return;
       loading = undefined;
       publish(flags = new Map());
+      setReady(false);
       console.warn("会话目录断开", hostId, error);
     },
   });
@@ -72,6 +88,7 @@ async function observe(hostId: string, signal: AbortSignal, publish: (value: Hos
 // Sidebar and dashboard can mount together. The last reader releases the host.
 const feeds = new Map<string, { listeners: Set<() => void>; lifetime: AbortController }>();
 let snapshot = new Map<string, HostActivity>();
+let readyHosts = new Set<string>();
 
 function listen(hostId: string, listener: () => void) {
   let feed = feeds.get(hostId);
@@ -80,11 +97,23 @@ function listen(hostId: string, listener: () => void) {
     const listeners = new Set<() => void>();
     feed = { lifetime, listeners };
     feeds.set(hostId, feed);
-    void observe(hostId, lifetime.signal, value => {
+    const notify = () => { for (const item of listeners) item(); };
+    const setReady = (ready: boolean) => {
+      if (readyHosts.has(hostId) === ready) return;
+      readyHosts = new Set(readyHosts);
+      if (ready) readyHosts.add(hostId);
+      else readyHosts.delete(hostId);
+      notify();
+    };
+    const publish = (value: HostActivity) => {
       snapshot = new Map(snapshot).set(hostId, value);
-      for (const notify of listeners) notify();
-    }).catch(error => {
-      if (!lifetime.signal.aborted) console.warn("会话目录订阅失败", hostId, error);
+      notify();
+    };
+    void observe(hostId, lifetime.signal, publish, setReady).catch(error => {
+      if (!lifetime.signal.aborted) {
+        setReady(false);
+        console.warn("会话目录订阅失败", hostId, error);
+      }
     });
   }
   feed.listeners.add(listener);
@@ -95,6 +124,10 @@ function listen(hostId: string, listener: () => void) {
     feeds.delete(hostId);
     snapshot = new Map(snapshot);
     snapshot.delete(hostId);
+    if (readyHosts.has(hostId)) {
+      readyHosts = new Set(readyHosts);
+      readyHosts.delete(hostId);
+    }
   };
 }
 
@@ -106,5 +139,8 @@ export function useActivity(hosts: readonly HostSummary[]) {
     return () => release.forEach(stop => stop());
   }, [ids]);
   const current = useSyncExternalStore(subscribe, () => snapshot);
-  return useMemo(() => new Map([...current].filter(([id]) => ids.includes(id))), [current, ids]);
+  const currentReady = useSyncExternalStore(subscribe, () => readyHosts);
+  const activity = useMemo(() => new Map([...current].filter(([id]) => ids.includes(id))), [current, ids]);
+  const ready = useMemo(() => new Set([...currentReady].filter(id => ids.includes(id))), [currentReady, ids]);
+  return { activity, ready };
 }

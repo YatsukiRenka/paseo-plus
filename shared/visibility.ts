@@ -25,10 +25,6 @@ export function agentParentId(agent: PluginAgentSnapshot): string | null {
   return parent && parent !== agent.id ? parent : null;
 }
 
-function refOnHost(ref: { hostId?: string } | null, hostId: string) {
-  return !!ref && (!ref.hostId || ref.hostId === hostId);
-}
-
 /**
  * Workspaces the sidebar and team list treat as folders rather than sessions.
  * Evidence comes from the unfiltered snapshots, so search and status filters never change it.
@@ -46,16 +42,13 @@ export function hiddenWorkspaceKeys(
   }
   const hidden = new Set<string>();
   for (const ws of workspaces) {
-    const own = members.get(workspaceKey(ws.hostId, ws.id)) ?? [];
-    if (ws.background) hidden.add(workspaceKey(ws.hostId, ws.id));
-    // A dedicated folder an agent created and left empty belongs to that agent, not the sidebar.
-    // Hosts also record only the parent workspace once every child agent has been archived, so a
-    // dispatched worktree with no session and a parent workspace is still a subagent folder.
-    else if (own.length === 0 && (refOnHost(ws.parentAgent, ws.hostId) || refOnHost(ws.parentWorkspace, ws.hostId))) {
-      hidden.add(workspaceKey(ws.hostId, ws.id));
+    const key = workspaceKey(ws.hostId, ws.id);
+    const own = members.get(key) ?? [];
+    // Background folders, folders with zero active non-background sessions (including leftover
+    // empty folders), and folders holding only child sessions all stay out of the sidebar.
+    if (ws.background || !own.some(agent => !agent.background) || own.every(agent => !!agentParentId(agent))) {
+      hidden.add(key);
     }
-    // Every session in the folder is a child session: the folder exists only for subagents.
-    else if (own.length > 0 && own.every(agent => !!agentParentId(agent))) hidden.add(workspaceKey(ws.hostId, ws.id));
   }
   return hidden;
 }
@@ -166,12 +159,6 @@ export function sidebarHosts(
       const parent = shownParent(node.agent);
       const container = parent ? nodes.get(parent) : undefined;
       (container?.children ?? roots).push(node);
-    }
-    // A visible workspace with no session of its own stays an openable row; one whose sessions all
-    // belong under parents elsewhere appears only through those sessions.
-    const occupied = new Set(hostAgents.map(agent => agent.workspaceId));
-    for (const ws of visible) {
-      if (!occupied.has(ws.id)) roots.push({ kind: "workspace", ws, children: [], count: 0 });
     }
 
     const projects = new Map<string, SidebarProject>();

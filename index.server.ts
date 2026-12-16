@@ -8,13 +8,23 @@ import { createCodexParser } from "./server/usage-codex.ts";
 import { createUsageFiles } from "./server/usage-files.ts";
 import { createUsageIndex } from "./server/usage-index.ts";
 import { createPiParser } from "./server/usage-pi.ts";
+import { handleAgentCreateBefore } from "./server/auto-profile-hook.ts";
+import { AutoProfileStateStore } from "./server/auto-profile-store.ts";
 import { inferProfilesRpc } from "./shared/infer-rpc.ts";
 import { usageRpc } from "./shared/usage-rpc.ts";
+import { METADATA_DRAFT_KEY, parseAgentProfiles } from "./shared/auto-profile.ts";
+import {
+  getAutoProfileStateRpc,
+  setLastSelectedProfileRpc,
+  watchAutoProfileStateSubscription,
+} from "./shared/auto-profile-rpc.ts";
 import { inferProfile } from "./shared/match.ts";
 import { parseProfiles } from "./shared/profiles.ts";
+import { autoProfileSettings } from "./shared/settings.ts";
 
 export default function contribute(server: PluginServerContext) {
-  const root = resolve(process.env.PASEO_HOME ?? join(homedir(), ".paseo"), "agents");
+  const paseoHome = process.env.PASEO_HOME ?? join(homedir(), ".paseo");
+  const root = resolve(paseoHome, "agents");
   const files = createUsageFiles({
     pi: resolve(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions"),
     codex: resolve(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "sessions"),
@@ -38,5 +48,30 @@ export default function contribute(server: PluginServerContext) {
     });
     return { results };
   });
-  return () => {};
+  const settings = server.registerSettings(autoProfileSettings);
+  const state = new AutoProfileStateStore(paseoHome);
+  server.handle(getAutoProfileStateRpc, () => state.get());
+  server.handle(setLastSelectedProfileRpc, ({ profileId }) => state.setLastSelectedProfileId(profileId));
+  server.handle(watchAutoProfileStateSubscription, (_input, { push, signal }) => {
+    if (signal.aborted) return;
+    const stop = state.subscribe(push);
+    signal.addEventListener("abort", stop, { once: true });
+  });
+  const removeHook = server.addHook("agent.create.before", async ({ request }, { paseo }) => {
+    if (request.metadata?.[METADATA_DRAFT_KEY] !== true) return;
+    const [settingsState, runtimeState, config] = await Promise.all([
+      settings.read(), state.get(), paseo.config.get(),
+    ]);
+    if (settingsState.status !== "ready") throw new Error(settingsState.error);
+    return handleAgentCreateBefore(request, {
+      profiles: parseAgentProfiles(config.config.agentProfiles),
+      settings: settingsState.values,
+      lastSelectedProfileId: runtimeState.lastSelectedProfileId,
+      setLastSelectedProfileId: (profileId) => state.setLastSelectedProfileId(profileId),
+    });
+  });
+  return async () => {
+    removeHook();
+    await state.close();
+  };
 }

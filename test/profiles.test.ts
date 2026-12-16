@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { NONE_PROFILE_ID } from "../shared/auto-profile.ts";
 import { hasProfileTag, linkedProfile, parseProfiles, profileLabel, usageProfileId } from "../shared/profiles.ts";
 
 const profile = { id: "design", name: "设计者", provider: "example", model: "demo" };
@@ -84,4 +85,19 @@ test("仅有名称时只计入唯一同名配置，搜索不能消除歧义", ()
   const duplicates = parseProfiles([profile, { ...profile, id: "other", model: "another" }]);
   assert.equal(linkedProfile(named, duplicates), undefined);
   assert.equal(profileLabel(named, duplicates), profile.name);
+});
+
+test("显式无配置标记阻止推断和旧名称回退", () => {
+  assert.equal(NONE_PROFILE_ID, "__none__");
+  const inferred = { kind: "exact", profileId: profile.id, profileName: profile.name } as const;
+  const explicit = { metadata: { [idKey]: NONE_PROFILE_ID } };
+  assert.equal(hasProfileTag(explicit), true);
+  assert.equal(linkedProfile(explicit, profiles), undefined);
+  assert.equal(profileLabel(explicit, profiles, inferred), null);
+  assert.equal(usageProfileId(explicit, profiles, inferred), undefined);
+  const staleName = { metadata: { [idKey]: NONE_PROFILE_ID, [nameKey]: profile.name } };
+  assert.equal(hasProfileTag(staleName), true);
+  assert.equal(linkedProfile(staleName, profiles), undefined);
+  assert.equal(profileLabel(staleName, profiles, inferred), null);
+  assert.equal(usageProfileId(staleName, profiles, inferred), undefined);
 });

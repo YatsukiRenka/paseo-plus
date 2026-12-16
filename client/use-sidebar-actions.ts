@@ -2,9 +2,12 @@ import { getPaseoClient, useSettings } from "@getpaseo/plugin/client";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { pinSettings } from "../shared/pin-settings";
 import { sessionKey, togglePin } from "../shared/pins";
-import type { PluginAgentSnapshot } from "../shared/types";
+import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "../shared/types";
 import type { HostSummary } from "../shared/visibility";
-import { archiveTargets } from "./archive-target";
+import {
+  archiveTargets, canFollowUpArchiveWorkspace, workspaceArchiveTargets,
+  type ArchiveTarget, type AgentArchiveTarget, type WorkspaceArchiveTarget,
+} from "./archive-target";
 
 export function usePins() {
   const settings = useSettings(pinSettings);
@@ -19,27 +22,62 @@ export function usePins() {
   return { pins, error, canSave, toggle };
 }
 
-type Target = { agent: PluginAgentSnapshot; host: string };
+type ResolveAgent = (target: PluginAgentSnapshot) => AgentArchiveTarget | null;
+type ResolveWorkspace = (target: PluginWorkspaceSnapshot) => WorkspaceArchiveTarget | null;
+type CheckFollowUp = (targetWorkspace: PluginWorkspaceSnapshot, archivedAgentId: string) => PluginWorkspaceSnapshot | null;
 
-export function useArchive(hosts: readonly HostSummary[], agents: readonly PluginAgentSnapshot[]) {
-  const resolve = useMemo(() => archiveTargets(hosts, agents), [hosts, agents]);
-  const [target, setTarget] = useState<Target | null>(null);
+function isTargetValid(target: ArchiveTarget, resolveAgent: ResolveAgent, resolveWorkspace: ResolveWorkspace) {
+  if (target.kind === "workspace") {
+    const current = resolveWorkspace(target.workspace);
+    return !!current && current.host === target.host && current.sessionCount === target.sessionCount;
+  }
+  const current = resolveAgent(target.agent);
+  return !!current && current.host === target.host && current.workspace?.id === target.workspace?.id;
+}
+
+export function useArchive(
+  hosts: readonly HostSummary[],
+  workspaces: readonly PluginWorkspaceSnapshot[],
+  agents: readonly PluginAgentSnapshot[],
+  activityReady?: ReadonlySet<string>,
+) {
+  const resolveAgent = useMemo(
+    () => archiveTargets(hosts, agents, workspaces, activityReady),
+    [hosts, agents, workspaces, activityReady],
+  );
+  const resolveWorkspace = useMemo(
+    () => workspaceArchiveTargets(hosts, workspaces, agents, activityReady),
+    [hosts, workspaces, agents, activityReady],
+  );
+  const checkFollowUp = useMemo<CheckFollowUp>(
+    () => (targetWorkspace, archivedAgentId) =>
+      canFollowUpArchiveWorkspace(hosts, workspaces, agents, targetWorkspace, archivedAgentId, activityReady),
+    [hosts, workspaces, agents, activityReady],
+  );
+  const [target, setTarget] = useState<ArchiveTarget | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const submitting = useRef(false);
-  const latest = useRef({ resolve, target });
-  const valid = target && resolve(target.agent)?.host === target.host;
+  const latest = useRef({ resolveAgent, resolveWorkspace, checkFollowUp, target });
+  const valid = !!target && isTargetValid(target, resolveAgent, resolveWorkspace);
 
   useLayoutEffect(() => {
-    latest.current = { resolve, target };
+    latest.current = { resolveAgent, resolveWorkspace, checkFollowUp, target };
     if (target && !valid && !submitting.current) {
       setTarget(null);
       setError("主机或会话状态已变化，已取消归档。");
     }
-  }, [target, valid, resolve]);
+  }, [target, valid, resolveAgent, resolveWorkspace, checkFollowUp]);
 
   function request(agent: PluginAgentSnapshot) {
-    const current = resolve(agent);
+    const current = resolveAgent(agent);
+    if (!current || target || submitting.current) return;
+    setError("");
+    setTarget(current);
+  }
+
+  function requestWorkspace(ws: PluginWorkspaceSnapshot) {
+    const current = resolveWorkspace(ws);
     if (!current || target || submitting.current) return;
     setError("");
     setTarget(current);
@@ -47,16 +85,40 @@ export function useArchive(hosts: readonly HostSummary[], agents: readonly Plugi
 
   async function confirm() {
     if (!target || target !== latest.current.target || submitting.current) return;
-    const current = latest.current.resolve(target.agent);
-    if (!current || current.host !== target.host) return;
-    const { agent } = current;
+    const active: ArchiveTarget = target;
     submitting.current = true;
     setSaving(true);
     try {
-      await getPaseoClient(agent.hostId).agents.ref(agent.id).archive();
+      if (active.kind === "workspace") {
+        const current = latest.current.resolveWorkspace(active.workspace);
+        if (!current || current.host !== active.host) return;
+        const ws = current.workspace;
+        const res = await getPaseoClient(ws.hostId).workspaces.ref(ws.id).archive();
+        if (res?.error) throw new Error(res.error);
+      } else {
+        const current = latest.current.resolveAgent(active.agent);
+        if (!current || current.host !== active.host) return;
+        const { agent } = current;
+        await getPaseoClient(agent.hostId).agents.ref(agent.id).archive();
+        if (active.workspace) {
+          const ws = latest.current.checkFollowUp(active.workspace, agent.id);
+          if (!ws) {
+            setError("工作区状态已变化，仅归档了所选会话，未归档工作区。");
+          } else {
+            const res = await getPaseoClient(agent.hostId).workspaces.ref(ws.id).archive();
+            if (res?.error) throw new Error(res.error);
+          }
+        }
+      }
     } catch (reason) {
       if (!(reason instanceof Error)) throw reason;
-      setError(`归档「${agent.title || agent.id}」失败：${reason.message}`);
+      if (active.kind === "workspace") {
+        const ws = active.workspace;
+        setError(`归档工作区「${ws.title || ws.name || ws.id}」失败：${reason.message}`);
+      } else {
+        const { agent } = active;
+        setError(`归档「${agent.title || agent.id}」失败：${reason.message}`);
+      }
     } finally {
       submitting.current = false;
       setSaving(false);
@@ -65,8 +127,9 @@ export function useArchive(hosts: readonly HostSummary[], agents: readonly Plugi
   }
 
   return {
-    target, error, saving, request, confirm,
-    canArchive: (agent: PluginAgentSnapshot) => !target && !!resolve(agent),
+    target, error, saving, request, requestWorkspace, confirm,
+    canArchive: (agent: PluginAgentSnapshot) => !target && !!resolveAgent(agent),
+    canArchiveWorkspace: (ws: PluginWorkspaceSnapshot) => !target && !!resolveWorkspace(ws),
     cancel() { if (!submitting.current) setTarget(null); },
   };
 }

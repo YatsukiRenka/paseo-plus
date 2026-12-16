@@ -1,4 +1,5 @@
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
+import { NONE_PROFILE_ID } from "./auto-profile.ts";
 import type { InferredProfile } from "./match";
 import type { ProfileView } from "./types";
 
@@ -54,11 +55,13 @@ export function parseProfiles(raw: unknown): ProfileView[] {
 type TaggedAgent = Pick<PluginAgentSnapshot, "metadata">;
 
 export function hasProfileTag(agent: TaggedAgent) {
+  if (text(agent.metadata?.["auto-profile.profileId"]) === NONE_PROFILE_ID) return true;
   return !!(text(agent.metadata?.["auto-profile.profileId"]) || text(agent.metadata?.["auto-profile.profileName"]));
 }
 
 export function linkedProfile(agent: TaggedAgent, profiles: readonly ProfileView[]) {
   const id = text(agent.metadata?.["auto-profile.profileId"]);
+  if (id === NONE_PROFILE_ID) return undefined;
   if (id) return profiles.find(profile => profile.id === id);
   const name = text(agent.metadata?.["auto-profile.profileName"]);
   if (!name) return undefined;
@@ -72,6 +75,7 @@ export function usageProfileId(agent: TaggedAgent, profiles: readonly ProfileVie
 }
 
 export function profileLabel(agent: TaggedAgent, profiles: readonly ProfileView[], inferred?: InferredProfile): string | null {
+  if (text(agent.metadata?.["auto-profile.profileId"]) === NONE_PROFILE_ID) return null;
   if (hasProfileTag(agent)) {
     return linkedProfile(agent, profiles)?.name ?? text(agent.metadata?.["auto-profile.profileName"]) ?? null;
   }

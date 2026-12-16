@@ -1,9 +1,12 @@
 import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { SettingsCard, SettingsSection, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { SettingsCard, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
 import { Text, View } from "react-native";
-import { disclosureSettings, type DisclosureSettings } from "../shared/settings";
+import { LAST_SELECTED_PROFILE_ID } from "../shared/auto-profile";
+import { autoProfileSettings, disclosureSettings, type DisclosureSettings } from "../shared/settings";
 import { Button } from "./agent-detail";
+import { useAgentProfiles } from "./use-agent-profiles";
+import { useAutoProfileState } from "./use-auto-profile-state";
 
 type Theme = PluginSurfaceProps["theme"];
 
@@ -16,12 +19,12 @@ function Notice({ theme, children }: { theme: Theme; children: ReactNode }) {
   );
 }
 
-function Failure({ theme, title, detail, actions }: {
-  theme: Theme; title: string; detail: string; actions: ReactNode;
+function Failure({ theme, sectionTitle, testID, info, title, detail, actions }: {
+  theme: Theme; sectionTitle: string; testID?: string; info?: ReactNode; title: string; detail: string; actions: ReactNode;
 }) {
   const { colors, fontSize } = theme;
   return (
-    <SettingsSection title="折叠默认值">
+    <SettingsSection title={sectionTitle} info={info} testID={testID}>
       <SettingsCard>
         <View style={{ padding: 12, gap: 8 }}>
           <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: fontSize?.base ?? 14 }}>
@@ -45,7 +48,112 @@ function Action({ theme, label, onPress }: { theme: Theme; label: string; onPres
   );
 }
 
-export function DisclosureSettingsScreen({ theme }: PluginSurfaceProps) {
+export function DisclosureSettingsScreen({ theme, host }: PluginSurfaceProps) {
+  return (
+    <View style={{ gap: 8 }}>
+      <AutoProfileSettingsSection key={host.id} theme={theme} />
+      <DisclosureDefaultsSection theme={theme} />
+    </View>
+  );
+}
+
+function AutoProfileSettingsSection({ theme }: { theme: Theme }) {
+  const settings = useSettings(autoProfileSettings);
+  const profiles = useAgentProfiles();
+  const state = useAutoProfileState();
+  const { colors, fontSize } = theme;
+  const info = "主机级设置，应用于当前主机新建的交互式会话。";
+
+  if (settings.status === "loading") {
+    return (
+      <SettingsSection title="自动配置" info={info} testID="auto-profile-settings">
+        <SettingsCard>
+          <View style={{ padding: 12 }}>
+            <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>正在读取自动配置…</Text>
+          </View>
+        </SettingsCard>
+      </SettingsSection>
+    );
+  }
+  if (settings.status === "error") {
+    return (
+      <Failure theme={theme} sectionTitle="自动配置" testID="auto-profile-settings" info={info} title="无法读取自动配置。" detail={settings.error}
+        actions={<Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />} />
+    );
+  }
+  if (settings.status === "invalid") {
+    return (
+      <Failure theme={theme} sectionTitle="自动配置" testID="auto-profile-settings" info={info} title="已保存的自动配置无法解析。" detail={`${settings.error} 原始数据仍保留。`}
+        actions={<>
+          <Action theme={theme} label="恢复默认设置" onPress={() => void settings.reset()} />
+          <Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />
+        </>} />
+    );
+  }
+  const profilesError = profiles.error?.message ?? state.error?.message ?? null;
+  if (profilesError) {
+    return (
+      <Failure theme={theme} sectionTitle="自动配置" testID="auto-profile-settings" info={info} title="无法读取自动配置。" detail={profilesError}
+        actions={<Action theme={theme} label="重新读取" onPress={() => { profiles.retry(); void state.retry(); }} />} />
+    );
+  }
+  if (!profiles.data || !state.data) {
+    return (
+      <SettingsSection title="自动配置" info={info} testID="auto-profile-settings">
+        <SettingsCard>
+          <View style={{ padding: 12 }}>
+            <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>正在读取自动配置…</Text>
+          </View>
+        </SettingsCard>
+      </SettingsSection>
+    );
+  }
+
+  const { values, revision, saving, saveError } = settings;
+  const rememberedId = state.data.lastSelectedProfileId;
+  const remembered = profiles.data.find((profile) => profile.id === rememberedId);
+  const deleted = values.defaultProfileId !== LAST_SELECTED_PROFILE_ID &&
+    !profiles.data.some((profile) => profile.id === values.defaultProfileId);
+  const options = [
+    { value: LAST_SELECTED_PROFILE_ID, label: "上次主动选择的配置文件" },
+    ...profiles.data.map((profile) => ({ value: profile.id, label: profile.name })),
+    ...(deleted ? [{ value: values.defaultProfileId, label: "配置文件已删除" }] : []),
+  ];
+
+  return (
+    <SettingsSection title="自动配置" info={info} testID="auto-profile-settings">
+      <SettingsCard>
+        <SettingsSwitch testID="settings-auto-profile-enabled" label="新建会话默认注入配置文件"
+          hint="仅应用于新建聊天；手动选择其他模型或配置文件时遵循当前选择。"
+          value={values.enabled} disabled={saving}
+          onValueChange={(value) => { void settings.save({ ...values, enabled: value }, revision); }} />
+        <SettingsSelect testID="settings-auto-profile-default" label="默认配置文件"
+          hint={deleted ? "指定配置文件已删除，请重新选择；当前不会注入默认配置。"
+            : remembered ? `当前记忆：${remembered.name}` : "当前尚无记录"}
+          value={values.defaultProfileId} options={options} disabled={!values.enabled || saving}
+          onValueChange={(value) => { void settings.save({ ...values, defaultProfileId: value }, revision); }} />
+        <SettingsRow testID="settings-auto-profile-remembered" label="上次主动选择的配置文件"
+          hint={rememberedId && !remembered ? "记忆的配置文件已删除" : undefined}>
+          <Text style={{ color: colors.foreground }}>{remembered?.name ?? "暂无记录"}</Text>
+        </SettingsRow>
+      </SettingsCard>
+      {saveError ? (
+        <View style={{ paddingHorizontal: 12, paddingTop: 8, gap: 8 }}>
+          <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: fontSize?.sm ?? 12 }}>
+            {saveError}
+          </Text>
+          <Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />
+        </View>
+      ) : saving ? (
+        <View style={{ paddingHorizontal: 12, paddingTop: 8 }}>
+          <Notice theme={theme}>正在保存…</Notice>
+        </View>
+      ) : null}
+    </SettingsSection>
+  );
+}
+
+function DisclosureDefaultsSection({ theme }: { theme: Theme }) {
   const settings = useSettings(disclosureSettings);
   const { colors, fontSize } = theme;
 
@@ -62,13 +170,13 @@ export function DisclosureSettingsScreen({ theme }: PluginSurfaceProps) {
   }
   if (settings.status === "error") {
     return (
-      <Failure theme={theme} title="无法读取折叠设置。" detail={settings.error}
+      <Failure theme={theme} sectionTitle="折叠默认值" title="无法读取折叠设置。" detail={settings.error}
         actions={<Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />} />
     );
   }
   if (settings.status === "invalid") {
     return (
-      <Failure theme={theme} title="已保存的折叠设置无法解析。" detail={`${settings.error} 原始数据仍保留。`}
+      <Failure theme={theme} sectionTitle="折叠默认值" title="已保存的折叠设置无法解析。" detail={`${settings.error} 原始数据仍保留。`}
         actions={<>
           <Action theme={theme} label="恢复默认设置" onPress={() => void settings.reset()} />
           <Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />

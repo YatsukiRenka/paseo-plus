@@ -1,8 +1,8 @@
 import { icons } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import type { IconProps, SidebarRowProps, PluginProviderIconProps, SettingsSectionProps,
-  SettingsSwitchProps } from '@getpaseo/plugin/client/ui';
+import type { ComposerPillProps, IconProps, SidebarRowProps, PluginProviderIconProps, SelectProps,
+  SettingsRowProps, SettingsSectionProps, SettingsSelectProps, SettingsSwitchProps, ToastApi } from '@getpaseo/plugin/client/ui';
 import { theme } from '../fixtures';
 export { FlatList, ScrollView, TextInput } from 'react-native';
 
@@ -50,6 +50,68 @@ export function SettingsSwitch({ label, hint, error, value, onValueChange, disab
         backgroundColor: value ? colors.accentForeground : colors.foregroundMuted }} />
     </Pressable>
   </View>;
+}
+
+export function SettingsRow({ label, hint, error, children, testID }: SettingsRowProps) {
+  return <View testID={testID} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12,
+    borderBottomWidth: 1, borderColor: colors.border }}>
+    <View style={{ flex: 1, gap: 4 }}>
+      <Text style={{ color: colors.foreground, fontSize: fontSize?.base ?? 14 }}>{label}</Text>
+      {hint ? <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.sm ?? 12 }}>{hint}</Text> : null}
+      {error ? <Text style={{ color: colors.statusDanger, fontSize: fontSize?.sm ?? 12 }}>{error}</Text> : null}
+    </View>
+    {children}
+  </View>;
+}
+
+export function SettingsSelect<Value extends string>({ label, hint, error, value, options, onValueChange,
+  disabled, testID }: SettingsSelectProps<Value>) {
+  return <View testID={testID} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12,
+    borderBottomWidth: 1, borderColor: colors.border }}>
+    <View style={{ flex: 1, gap: 4 }}>
+      <Text style={{ color: colors.foreground, fontSize: fontSize?.base ?? 14 }}>{label}</Text>
+      {hint ? <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.sm ?? 12 }}>{hint}</Text> : null}
+      {error ? <Text style={{ color: colors.statusDanger, fontSize: fontSize?.sm ?? 12 }}>{error}</Text> : null}
+    </View>
+    <select aria-label={label} value={value} disabled={disabled}
+      onChange={event => onValueChange(event.target.value as Value)}
+      style={{ background: colors.surface1, color: colors.foreground, border: '1px solid ' + colors.border,
+        borderRadius: 8, padding: '6px 8px', fontSize: fontSize?.sm ?? 12, fontFamily: 'system-ui' }}>
+      {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select>
+  </View>;
+}
+
+export function Select<Value extends string>({ title, icon, disabled, value, options, onValueChange }: SelectProps<Value>) {
+  return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+    {icon ? <Icon icon={icon} size={16} color={colors.foregroundMuted} /> : null}
+    <select aria-label={title} title={title} value={value} disabled={disabled}
+      onChange={event => { void onValueChange({ value: event.target.value as Value }); }}
+      style={{ background: colors.surface1, color: colors.foreground, border: '1px solid ' + colors.border,
+        borderRadius: 8, padding: '6px 8px', fontSize: fontSize?.sm ?? 12, fontFamily: 'system-ui' }}>
+      {options.map(option => <option key={option.value} value={option.value} title={option.description}>{option.label}</option>)}
+    </select>
+  </View>;
+}
+
+export function ComposerPill({ icon, label, title, disabled, onPress }: ComposerPillProps) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={title ?? label} disabled={disabled}
+    onPress={() => { void onPress(); }}
+    style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, minHeight: 28,
+      borderWidth: 1, borderColor: colors.border, borderRadius: 14, backgroundColor: colors.surface1,
+      opacity: disabled ? 0.5 : 1, alignSelf: 'flex-start' }}>
+    <Icon icon={icon} size={14} color={colors.foregroundMuted} />
+    <Text style={{ color: colors.foreground, fontSize: fontSize?.sm ?? 12 }}>{label}</Text>
+  </Pressable>;
+}
+
+const toast: ToastApi = {
+  show(message) { console.warn('预览提示：' + message); },
+  error(message) { console.warn('预览错误：' + message); },
+};
+
+export function useToast() {
+  return toast;
 }
 
 export function SidebarRow({ icon, label, active, onPress, trailing }: SidebarRowProps) {

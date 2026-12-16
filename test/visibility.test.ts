@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { archiveTargets } from "../client/archive-target.ts";
+import { archiveTargets, canFollowUpArchiveWorkspace, workspaceArchiveTargets } from "../client/archive-target.ts";
 import { teamRows } from "../client/team-rows.ts";
 import { ownMark } from "../shared/filter.ts";
 import { pinSettings } from "../shared/pin-settings.ts";
@@ -41,26 +41,28 @@ function sidebarIds(rows: SidebarRow[]) {
   return flattenSidebar(rows).map(row => row.kind === "agent" ? "a:" + row.agent.id : "w:" + row.ws.id);
 }
 
-test("子代理专用目录、后台目录和空的代理创建目录隐藏，混合与普通空目录保留", () => {
+test("子代理专用目录、后台目录、仅子会话目录与零会话空目录隐藏，混合目录保留", () => {
   const workspaces = [
     ws("childOnly"), ws("mixed"), ws("empty"),
     ws("dedicated", "h1", { parentAgent: ref("agent", "h1", "owner") }),
     ws("background", "h1", { background: true }),
+    ws("helpers", "h1"),
   ];
   const agents = [
     agent("child", "childOnly", "h1", { parentAgentId: "parent" }),
     agent("root", "mixed"), agent("nested", "mixed", "h1", { parentAgentId: "root" }),
+    agent("helper", "helpers", "h1", { background: true }),
   ];
   const hidden = hiddenWorkspaceKeys(workspaces, agents);
   assert.deepEqual(workspaces.filter(item => isHiddenWorkspace(hidden, item)).map(item => item.id),
-    ["childOnly", "dedicated", "background"]);
+    ["childOnly", "empty", "dedicated", "background", "helpers"]);
 
   const groups = sidebarHosts([{ serverId: "h1", label: "主机一" }], workspaces, agents);
-  assert.equal(groups[0].workspaces, 2);
-  assert.equal(groups[0].projects[0].workspaces, 2);
+  assert.equal(groups[0].workspaces, 1);
+  assert.equal(groups[0].projects[0].workspaces, 1);
   assert.deepEqual(groups[0].projects[0].rows.map(item => item.kind === "agent" ? item.agent.id : item.ws.id),
-    ["child", "root", "empty"]);
-  assert.ok(flattenSidebar(groups[0].projects[0].rows).every(item => item.kind !== "workspace" || item.ws.hostId === "h1"));
+    ["child", "root"]);
+  assert.ok(flattenSidebar(groups[0].projects[0].rows).every(item => item.kind === "agent"));
 });
 
 test("侧边栏按主机分区，重复工作区 ID 独立，空项目不出现", () => {
@@ -75,9 +77,9 @@ test("侧边栏按主机分区，重复工作区 ID 独立，空项目不出现"
   ], workspaces, agents);
   assert.deepEqual(groups.map(host => host.id), ["h1", "h2"]);
   assert.deepEqual(groups[0].projects.map(project => [project.id, project.workspaces]), [["p", 1]]);
-  assert.deepEqual(groups[1].projects.map(project => [project.id, project.workspaces]), [["p", 1], ["q", 1]]);
-  assert.deepEqual(flattenSidebar(groups[0].projects[0].rows).map(item => item.kind === "agent" ? item.agent.id : item.ws.id), ["a"]);
-  assert.deepEqual(flattenSidebar(groups[1].projects[1].rows).map(item => item.kind === "agent" ? item.agent.id : item.ws.id), ["other"]);
+  assert.deepEqual(groups[1].projects.map(project => [project.id, project.workspaces]), [["p", 1]]);
+  assert.deepEqual(sidebarIds(groups[0].projects[0].rows), ["a:a"]);
+  assert.deepEqual(sidebarIds(groups[1].projects[0].rows), ["a:b"]);
 });
 
 test("团队树按主机分区，折叠键包含主机，重复会话 ID 不串主机", () => {
@@ -148,7 +150,7 @@ test("子代理专用目录在筛选下仍跟随父级，混合目录保持项�
   assert.equal(searching[0].kind === "project" && searching[0].id, "q");
 });
 
-test("已归档子代理留下的跨项目空工作树全部隐藏，普通空工作区保留", () => {
+test("已归档子代理留下的跨项目空工作树与零会话空工作区全部隐藏", () => {
   const main = ws("main");
   const standalone = ws("scratch");
   const dispatched = Array.from({ length: 10 }, (_, index) => ws(`studio-${index}`, "h1", {
@@ -158,12 +160,13 @@ test("已归档子代理留下的跨项目空工作树全部隐藏，普通空�
   const agents = [agent("layout", "main")];
   const hidden = hiddenWorkspaceKeys([main, standalone, ...dispatched], agents);
   assert.equal(dispatched.filter(item => isHiddenWorkspace(hidden, item)).length, 10);
-  assert.equal(isHiddenWorkspace(hidden, standalone), false);
+  assert.equal(isHiddenWorkspace(hidden, standalone), true);
 
   const [host] = sidebarHosts([{ serverId: "h1", label: "一" }], [main, standalone, ...dispatched], agents);
   assert.deepEqual(host.projects.map(project => project.id), ["p"]);
-  assert.deepEqual(sidebarIds(host.projects[0].rows), ["a:layout", "w:scratch"]);
-  assert.equal(host.workspaces, 2);
+  assert.deepEqual(sidebarIds(host.projects[0].rows), ["a:layout"]);
+  assert.equal(host.workspaces, 1);
+  assert.equal(host.projects[0].workspaces, 1);
 });
 
 test("隐藏目录里的子会话跨项目只出现一次，子会话所在项目不生成空块", () => {
@@ -371,13 +374,93 @@ test("归档按主机和会话定位，重排不串行，子会话只选自身�
   const child = agent("child", "main", "h1", { parentAgentId: root.id, createdAt: "t1" });
   const other = agent("child", "main", "h2", { status: "running" });
   const reordered = archiveTargets(hosts, [other, child, root]);
-  assert.deepEqual(reordered(child), { agent: child, host: "一" });
-  assert.deepEqual(reordered(root), { agent: root, host: "一" });
+  assert.deepEqual(reordered(child), { kind: "agent", agent: child, host: "一", workspace: null });
+  assert.deepEqual(reordered(root), { kind: "agent", agent: root, host: "一", workspace: null });
   assert.equal(reordered(other), null);
   assert.equal(archiveTargets(hosts, [other, root])(child), null);
   assert.equal(archiveTargets([{ ...hosts[0], status: "offline" }], [child])(child), null);
   assert.equal(archiveTargets(hosts, [{ ...child, title: "另一标题" }])(child), null);
   assert.equal(archiveTargets(hosts, [{ ...child, createdAt: "t2" }])(child), null);
+});
+
+test("根会话是工作区唯一活跃会话时联动归档工作区，多会话、子会话或忙碌不联动", () => {
+  const hosts = [{ serverId: "h1", label: "一", status: "online" }];
+  const main = ws("main");
+  const sole = agent("sole", "main");
+  assert.deepEqual(archiveTargets(hosts, [sole], [main])(sole),
+    { kind: "agent", agent: sole, host: "一", workspace: main });
+
+  const runningHelper = agent("helper", "main", "h1", { background: true, status: "running" });
+  assert.deepEqual(archiveTargets(hosts, [sole, runningHelper], [main])(sole),
+    { kind: "agent", agent: sole, host: "一", workspace: null });
+  const idleHelper = agent("helper", "main", "h1", { background: true });
+  assert.deepEqual(archiveTargets(hosts, [sole, idleHelper], [main])(sole)?.workspace, main);
+
+  const second = agent("second", "main");
+  assert.equal(archiveTargets(hosts, [sole, second], [main])(sole)?.workspace, null);
+
+  const map = ws("map");
+  const child = agent("child", "map", "h1", { parentAgentId: sole.id });
+  assert.equal(archiveTargets(hosts, [child], [map])(child)?.workspace, null);
+
+  const archiving = ws("archiving", "h1", { archivingAt: "t" });
+  const actor = agent("actor", "archiving");
+  assert.equal(archiveTargets(hosts, [actor], [archiving])(actor)?.workspace, null);
+
+  const missing = agent("missing", "gone");
+  assert.equal(archiveTargets(hosts, [missing], [main])(missing)?.workspace, null);
+});
+
+test("工作区整体归档仅在主机在线、工作区一致且所有会话空闲时允许", () => {
+  const hosts = [
+    { serverId: "h1", label: "一", status: "online" },
+    { serverId: "h2", label: "二", status: "online" },
+  ];
+  const guide = ws("guide");
+  const agents = [
+    agent("one", "guide", "h1", { status: "idle" }),
+    agent("two", "guide", "h1", { status: "closed" }),
+    agent("three", "guide", "h1", { status: "error" }),
+    agent("helper", "guide", "h1", { background: true }),
+  ];
+  const allowed = workspaceArchiveTargets(hosts, [guide], agents);
+  assert.deepEqual(allowed(guide), { kind: "workspace", workspace: guide, host: "一", sessionCount: 3 });
+  assert.equal(allowed({ ...guide, id: "other" }), null);
+  assert.equal(allowed({ ...guide, title: "改名" }), null);
+  assert.equal(workspaceArchiveTargets([{ ...hosts[0], status: "offline" }], [guide], agents)(guide), null);
+
+  const timed = ws("timed", "h1", { createdAt: "t1" });
+  const timedAgent = agent("timed", "timed", "h1");
+  assert.ok(workspaceArchiveTargets(hosts, [timed], [timedAgent])(timed));
+  assert.equal(workspaceArchiveTargets(hosts, [timed], [timedAgent])({ ...timed, createdAt: "t2" }), null);
+  const archiving = ws("guide", "h1", { archivingAt: "t" });
+  assert.equal(workspaceArchiveTargets(hosts, [archiving], agents)(archiving), null);
+
+  // Zero visible sessions (empty or background-only) cannot be archived as a workspace.
+  const empty = ws("empty");
+  assert.equal(workspaceArchiveTargets(hosts, [empty], [])(empty), null);
+  const helpersOnly = [agent("only", "guide", "h1", { background: true })];
+  assert.equal(workspaceArchiveTargets(hosts, [guide], helpersOnly)(guide), null);
+
+  const states: Partial<PluginAgentSnapshot>[] = [
+    { status: "running" }, { status: "initializing" }, { activity: "waiting" }, { activity: "permission" },
+    { requiresAttention: true, attentionReason: "permission" }, { backgroundWork: { count: 1 } },
+  ];
+  const root = agent("root", "guide", "h1");
+  const childWs = ws("child", "h1", { projectId: "q" });
+  for (const state of states) {
+    const label = JSON.stringify(state);
+    assert.equal(workspaceArchiveTargets(hosts, [guide], [{ ...root, ...state }])(guide), null, label);
+    const child = agent("child", "child", "h1", { parentAgentId: root.id, ...state });
+    assert.equal(workspaceArchiveTargets(hosts, [guide, childWs], [root, child])(guide), null, `child ${label}`);
+    const helper = agent("helper", "guide", "h1", { background: true, ...state });
+    assert.equal(workspaceArchiveTargets(hosts, [guide], [root, helper])(guide), null, `helper ${label}`);
+  }
+
+  const otherGuide = ws("guide", "h2");
+  const otherAgent = agent("other", "guide", "h2");
+  assert.deepEqual(workspaceArchiveTargets(hosts, [guide, otherGuide], [...agents, otherAgent])(otherGuide),
+    { kind: "workspace", workspace: otherGuide, host: "二", sessionCount: 1 });
 });
 
 test("确认前阻止运行、启动、等待、待授权以及隐藏深层后代活动", () => {
@@ -393,5 +476,64 @@ test("确认前阻止运行、启动、等待、待授权以及隐藏深层后�
     assert.equal(archiveTargets(hosts, [{ ...root, ...state }])(root), null);
     assert.equal(archiveTargets(hosts, [root, helper, leaf])(root), null);
   }
-  assert.ok(archiveTargets(hosts, [root, helper])(root));
+  assert.deepEqual(archiveTargets(hosts, [root, helper])(root),
+    { kind: "agent", agent: root, host: "一", workspace: null });
+});
+
+test("工作区联动归档在会话归档后重新校验，新会话或忙碌会话出现时放弃归档工作区", () => {
+  const hosts = [{ serverId: "h1", label: "一", status: "online" as const }];
+  const main = ws("main");
+  const sole = agent("sole", "main");
+  assert.equal(archiveTargets(hosts, [sole], [main])(sole)?.workspace, main);
+  assert.deepEqual(canFollowUpArchiveWorkspace(hosts, [main], [], main, sole.id), main);
+
+  const helper = agent("helper", "main", "h1", { background: true });
+  assert.deepEqual(canFollowUpArchiveWorkspace(hosts, [main], [helper], main, sole.id), main);
+  const busyHelper = agent("helper", "main", "h1", { background: true, status: "running" });
+  assert.equal(canFollowUpArchiveWorkspace(hosts, [main], [busyHelper], main, sole.id), null);
+
+  const second = agent("second", "main");
+  assert.equal(canFollowUpArchiveWorkspace(hosts, [main], [second], main, sole.id), null);
+  const busySecond = agent("second", "main", "h1", { status: "running" });
+  assert.equal(canFollowUpArchiveWorkspace(hosts, [main], [busySecond], main, sole.id), null);
+  const child = agent("child", "main", "h1", { parentAgentId: sole.id });
+  assert.equal(canFollowUpArchiveWorkspace(hosts, [main], [child], main, sole.id), null);
+
+  const leaf = agent("leaf", "other", "h1", { background: true, parentAgentId: helper.id, status: "running" });
+  assert.equal(canFollowUpArchiveWorkspace(hosts, [main], [helper, leaf], main, sole.id), null);
+
+  const crossWs = ws("cross", "h1", { projectId: "q" });
+  const crossBusy = agent("cross-busy", "cross", "h1", { parentAgentId: sole.id, status: "running" });
+  assert.equal(canFollowUpArchiveWorkspace(hosts, [main, crossWs], [sole, crossBusy], main, sole.id), null,
+    "归档会话仍在列表中时，跨工作区忙碌后代阻止工作区联动归档");
+  assert.equal(canFollowUpArchiveWorkspace(hosts, [main, crossWs], [crossBusy], main, sole.id), null,
+    "归档会话已从列表移除时，跨工作区忙碌后代仍阻止工作区联动归档");
+
+  const archiving = ws("main", "h1", { archivingAt: "t" });
+  assert.equal(canFollowUpArchiveWorkspace(hosts, [archiving], [], main, sole.id), null);
+  assert.equal(canFollowUpArchiveWorkspace([{ ...hosts[0], status: "offline" as const }], [main], [], main, sole.id), null);
+});
+
+test("活动目录未就绪时阻止会话、工作区与联动工作区归档", () => {
+  const hosts = [{ serverId: "h1", label: "一", status: "online" as const }];
+  const main = ws("main");
+  const sole = agent("sole", "main");
+  const ready = new Set(["h1"]);
+  const notReady = new Set<string>();
+  const otherReady = new Set(["h2"]);
+
+  assert.equal(archiveTargets(hosts, [sole], [main], notReady)(sole), null);
+  assert.equal(archiveTargets(hosts, [sole], [main], otherReady)(sole), null);
+  assert.deepEqual(archiveTargets(hosts, [sole], [main], ready)(sole),
+    { kind: "agent", agent: sole, host: "一", workspace: main });
+
+  assert.equal(workspaceArchiveTargets(hosts, [main], [sole], notReady)(main), null);
+  assert.equal(workspaceArchiveTargets(hosts, [main], [sole], otherReady)(main), null);
+  assert.deepEqual(workspaceArchiveTargets(hosts, [main], [sole], ready)(main),
+    { kind: "workspace", workspace: main, host: "一", sessionCount: 1 });
+
+  assert.equal(canFollowUpArchiveWorkspace(hosts, [main], [], main, sole.id, notReady), null);
+  assert.equal(canFollowUpArchiveWorkspace(hosts, [main], [], main, sole.id, otherReady), null);
+  assert.deepEqual(canFollowUpArchiveWorkspace(hosts, [main], [], main, sole.id, ready), main);
+  assert.deepEqual(canFollowUpArchiveWorkspace(hosts, [main], [], main, sole.id), main);
 });

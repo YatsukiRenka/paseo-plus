@@ -1,26 +1,45 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore, type ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 import { View, useWindowDimensions } from 'react-native';
-import type { PluginClientContext, PluginComposerPillItemContribution, PluginScreenContribution, PluginSettingsScreenContribution,
-  PluginSidebarItemContribution, PluginSidebarViewContribution, PluginOpenScreenInput,
-  PluginHostNavigationActions } from '@getpaseo/plugin/client';
+import type {
+  PluginClientContext, PluginCommandCenterItemContribution, PluginComposer, PluginComposerItemContribution,
+  PluginComposerPillItemContribution, PluginComposerPillPopoverProps, PluginHostNavigationActions,
+  PluginOpenScreenInput, PluginScreenContribution, PluginSettingsScreenContribution, PluginSidebarItemContribution,
+  PluginSidebarViewContribution,
+} from '@getpaseo/plugin/client';
 import contribute from '../index.client';
 import { host, hosts, otherHost, scenario, sessions, theme, workspaces } from './fixtures';
-import { appendSession, finishInitialization, finishLayout, reconnect, recover, renameProfile, renameProfileOffline,
-  archiveCalls, RpcHost, settingsSnapshot, toggleActivity, usage } from './stubs/plugin-client';
+import {
+  appendSession, archiveCalls, ComposerContext, finishInitialization, finishLayout, readAutoProfileState,
+  readObserveCallCount, reconnect, recover, renameProfile, renameProfileOffline, RpcHost, settingsSnapshot,
+  toggleActivity, usage, workspaceArchiveCalls,
+} from './stubs/plugin-client';
 
 const screens = new Map<string, PluginScreenContribution>();
 const settingsScreens = new Map<string, PluginSettingsScreenContribution>();
+const composerItems = new Map<string, PluginComposerItemContribution>();
+const composerPills = new Map<string, PluginComposerPillItemContribution>();
+const commandItems = new Map<string, PluginCommandCenterItemContribution>();
 const dock = scenario?.startsWith('stats-composer-dock');
 const settingsMode = scenario?.startsWith('settings');
+const autoProfileMode = scenario === 'auto-profile-composer';
 let sidebar: PluginSidebarItemContribution;
 let sidebarView: PluginSidebarViewContribution;
-let composer: PluginComposerPillItemContribution | undefined;
 const cleanup = contribute({
+  addComposerItem(item: PluginComposerItemContribution) {
+    if (composerItems.has(item.id)) throw new Error('会话编辑器控件重复注册：' + item.id);
+    composerItems.set(item.id, item);
+    return () => { composerItems.delete(item.id); };
+  },
   addComposerPillItem(item: PluginComposerPillItemContribution) {
-    if (item.id !== 'session-stats' || composer) throw new Error('会话统计注册错误');
-    composer = item;
-    return () => { composer = undefined; };
+    if (composerPills.has(item.id)) throw new Error('会话统计注册错误：' + item.id);
+    composerPills.set(item.id, item);
+    return () => { composerPills.delete(item.id); };
+  },
+  addCommandCenterItem(item: PluginCommandCenterItemContribution) {
+    if (commandItems.has(item.id)) throw new Error('命令中心项重复注册：' + item.id);
+    commandItems.set(item.id, item);
+    return () => { commandItems.delete(item.id); };
   },
   addScreen(screen: PluginScreenContribution) {
     screens.set(screen.id, screen);
@@ -39,30 +58,148 @@ const cleanup = contribute({
     return () => { sidebarView = undefined as unknown as PluginSidebarViewContribution; };
   },
 } as PluginClientContext);
+
+interface DraftComposerStore {
+  subscribe(listener: () => void): () => void;
+  getSnapshot(): PluginComposer;
+  getAgent(): PluginComposer['agent'];
+  setModel(model: string): void;
+}
+
+const draftStores = new Map<string, DraftComposerStore>();
+
+function draftStoreFor(hostId: string): DraftComposerStore {
+  let store = draftStores.get(hostId);
+  if (!store) {
+    store = createDraftComposerStore();
+    draftStores.set(hostId, store);
+  }
+  return store;
+}
+
+function createDraftComposerStore(): DraftComposerStore {
+  let agent = {
+    provider: 'claude' as string | null,
+    model: 'old-model' as string | null,
+    mode: null as string | null,
+    thinking: null as string | null,
+    options: {} as Record<string, unknown>,
+    metadata: {} as Record<string, unknown>,
+  };
+  const listeners = new Set<() => void>();
+  let snapshot: PluginComposer;
+  function build(): PluginComposer {
+    return {
+      context: 'draft',
+      prompt: '',
+      attachments: [],
+      agent: agent as unknown as PluginComposer['agent'],
+      setPrompt() {},
+      insertText() {},
+      async focus() {},
+      addAttachment() {},
+      removeAttachment() {},
+      async setProvider(provider: string) { mutate({ provider, model: null, mode: null, thinking: null, options: {} }); },
+      async setModel(model: string) { mutate({ model }); },
+      async setMode(mode: string) { mutate({ mode }); },
+      async setThinking(thinking: string) { mutate({ thinking }); },
+      async setOptions(patch: Record<string, unknown>) { mutate({ options: { ...agent.options, ...patch } }); },
+      async setMetadata(patch: Record<string, unknown>) {
+        const metadata = { ...agent.metadata, ...patch };
+        for (const key of Object.keys(metadata)) if (metadata[key] === null) delete metadata[key];
+        mutate({ metadata });
+      },
+    };
+  }
+  function mutate(patch: Partial<typeof agent>) {
+    agent = { ...agent, ...patch };
+    snapshot = build();
+    for (const listener of listeners) listener();
+  }
+  snapshot = build();
+  return {
+    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    getSnapshot: () => snapshot,
+    getAgent: () => snapshot.agent,
+    setModel: (model: string) => { mutate({ model }); },
+  };
+}
+
 const visits: unknown[] = [];
 const navigation: PluginHostNavigationActions = {
   openAgent(input: Parameters<PluginHostNavigationActions['openAgent']>[0]) { visits.push(input); },
   openWorkspace(input: Parameters<PluginHostNavigationActions['openWorkspace']>[0]) { visits.push(input); },
 };
-Object.assign(window, { preview: { visits, archiveCalls, settingsSnapshot, usage, appendSession, finishInitialization,
-  finishLayout, toggleActivity, reconnect, recover, renameProfile, renameProfileOffline } });
+Object.assign(window, { preview: { visits, archiveCalls, workspaceArchiveCalls, settingsSnapshot, usage, appendSession,
+  finishInitialization, finishLayout, toggleActivity, reconnect, recover, renameProfile, renameProfileOffline,
+  autoProfileState: readAutoProfileState, autoProfileObserveCalls: readObserveCallCount,
+  draftAgent: (hostId?: string) => draftStores.get(hostId ?? host.id)?.getAgent() ?? null } });
+
+function DraftComposerPane({ compact }: { compact: boolean }) {
+  const [target, setTarget] = useState(host);
+  const store = draftStoreFor(target.id);
+  const composer = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const Control = composerItems.get('profile')?.Component;
+  if (!Control) throw new Error('未注册 profile 控件');
+  const { colors } = theme;
+  return <section data-testid="draft-composer-preview" style={{ display: 'flex', flexDirection: 'column', gap: 8,
+    padding: 12, border: '1px solid ' + colors.border, borderRadius: 12, backgroundColor: colors.surface1,
+    fontFamily: 'system-ui' }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+      <strong style={{ color: colors.foreground, fontSize: 13 }}>
+        草稿会话 <span data-testid="draft-host-label">{target.label}</span>
+      </strong>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button data-testid="draft-switch-host"
+          onClick={() => setTarget(current => current === host ? otherHost : host)}
+          style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid ' + colors.border,
+            backgroundColor: colors.surface2, color: colors.foreground, cursor: 'pointer', fontSize: 12 }}>
+          切换主机
+        </button>
+        <button data-testid="draft-diverge-model" onClick={() => store.setModel('gpt-5-mini')}
+          style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid ' + colors.border,
+            backgroundColor: colors.surface2, color: colors.foreground, cursor: 'pointer', fontSize: 12 }}>
+          模拟切换模型
+        </button>
+      </div>
+    </div>
+    <ComposerContext.Provider value={composer}>
+      <RpcHost.Provider value={target.id}>
+        <div data-testid="draft-message-input-root" style={{ display: 'flex', flexDirection: 'column', gap: 8,
+          padding: 8, borderRadius: 10, border: '1px solid ' + colors.border, backgroundColor: colors.surface0 }}>
+          <Control theme={theme} host={target} layout={{ compact, platform: 'web' }} />
+          <textarea aria-label="草稿消息" rows={2} style={{ background: colors.surface1, color: colors.foreground,
+            padding: 8, borderRadius: 8, border: '1px solid ' + colors.border, resize: 'none', fontFamily: 'system-ui' }} />
+        </div>
+      </RpcHost.Provider>
+    </ComposerContext.Provider>
+  </section>;
+}
 
 function ComposerPane({ initialHost, compact, openScreen }: {
   initialHost: typeof host; compact: boolean; openScreen: (input: PluginOpenScreenInput) => void;
 }) {
   const [target, setTarget] = useState(initialHost);
   const [current, select] = useState<typeof sessions[number] | null>(sessions[0]);
-  if (!composer) throw new Error('未注册 session-stats');
-  const Pill = composer.Component;
+  const [popover, openPopover] = useState<{
+    Content: ComponentType<PluginComposerPillPopoverProps>; agentId: string; workspaceId: string;
+  } | null>(null);
+  if (!composerPills.size) throw new Error('未注册会话统计');
   const { colors } = theme;
-  const pill = current && <Pill agentId={current.id} workspaceId={current.workspaceId} host={target} theme={theme}
-    layout={{ compact, platform: 'web' }} openScreen={openScreen}
-    openPopover={() => { throw new Error('预览不支持弹出层'); }} />;
+  const pills = current ? [...composerPills.values()].map(item => {
+    const Pill = item.Component;
+    return <Pill key={item.id} agentId={current.id} workspaceId={current.workspaceId} host={target} theme={theme}
+      layout={{ compact, platform: 'web' }} openScreen={openScreen}
+      openPopover={(Content: ComponentType<PluginComposerPillPopoverProps>) => {
+        openPopover({ Content, agentId: current.id, workspaceId: current.workspaceId });
+      }} />;
+  }) : null;
   const input = <div data-testid="message-input-root" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-    {!dock && pill}
+    {!dock && pills}
     <textarea aria-label="消息" rows={3} style={{ background: colors.surface1, color: colors.foreground,
       padding: 12, borderRadius: 12, border: '1px solid ' + colors.border }} />
   </div>;
+  const Content = popover?.Content;
   return <RpcHost.Provider value={target.id}>
     <section data-testid="workspace-pane-preview" style={{ display: 'flex', flexDirection: 'column', flex: 1,
       minWidth: 0, gap: 12, padding: 16, color: colors.foreground, background: colors.surface0, fontFamily: 'system-ui' }}>
@@ -83,12 +220,29 @@ function ComposerPane({ initialHost, compact, openScreen }: {
         <div>
           <div><div>
             <div data-chat-rail-lane="true">
-              <div data-testid="composer-track-scroll" style={{ display: 'flex', overflowX: 'auto' }}>{pill}</div>
+              <div data-testid="composer-track-scroll" style={{ display: 'flex', overflowX: 'auto' }}>{pills}</div>
             </div>
           </div></div>
         </div>
         <div>{input}</div>
       </div> : input}
+      {popover && Content ? <div data-testid="composer-popover-backdrop"
+        onClick={event => { if (event.target === event.currentTarget) openPopover(null); }}
+        style={{ position: 'fixed', inset: 0, zIndex: 20, backgroundColor: 'rgba(0,0,0,0.35)', display: 'flex',
+          alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+        <div role="dialog" aria-modal="true" data-testid="composer-pill-popover"
+          style={{ width: '100%', maxWidth: 320, borderRadius: 12, border: '1px solid ' + colors.border,
+            backgroundColor: colors.surface0, overflow: 'hidden', boxShadow: '0 12px 32px rgba(0,0,0,0.25)' }}>
+          <Content theme={theme} host={target} layout={{ compact, platform: 'web' }}
+            workspaceId={popover.workspaceId} agentId={popover.agentId}
+            close={() => openPopover(null)} openScreen={openScreen} />
+          <div style={{ padding: '0 16px 12px' }}>
+            <button data-testid="close-popover" onClick={() => openPopover(null)}
+              style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid ' + colors.border,
+                backgroundColor: colors.surface2, color: colors.foreground, cursor: 'pointer' }}>关闭</button>
+          </div>
+        </div>
+      </div> : null}
     </section>
   </RpcHost.Provider>;
 }
@@ -105,6 +259,15 @@ function Preview() {
     ? { screenId: 'disclosure' } : { screenId: 'dashboard' });
   const { width } = useWindowDimensions();
   const props = { theme, host, layout: { compact: width < 880, platform: 'web' as const }, openScreen };
+  if (autoProfileMode) {
+    return <div data-testid="auto-profile-composer-preview" style={{ display: 'flex', flexDirection: 'column', gap: 12,
+      flex: 1, padding: 12, background: theme.colors.surface0, fontFamily: 'system-ui', color: theme.colors.foreground }}>
+      <DraftComposerPane compact={props.layout.compact} />
+      <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+        <ComposerPane initialHost={host} compact={props.layout.compact} openScreen={openScreen} />
+      </div>
+    </div>;
+  }
   if (scenario?.startsWith('stats-composer')) {
     return <div style={{ display: 'flex', flex: 1, background: theme.colors.border, gap: 4 }}>
       <ComposerPane initialHost={host} compact={props.layout.compact} openScreen={openScreen} />

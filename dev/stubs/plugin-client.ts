@@ -1,12 +1,57 @@
-import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, RpcInput, SettingsDefinition } from '@getpaseo/plugin';
+import type { PluginComposer } from '@getpaseo/plugin/client';
 import { inferProfilesRpc } from '../../shared/infer-rpc';
 import { usageRpc } from '../../shared/usage-rpc';
+import {
+  getAutoProfileStateRpc, setLastSelectedProfileRpc, watchAutoProfileStateSubscription,
+  type AutoProfileState,
+} from '../../shared/auto-profile-rpc';
 import { inferProfile } from '../../shared/match';
 import { parseProfiles } from '../../shared/profiles';
 import {
-  agents, host, hosts, launches, workspaces, profiles, savedDisclosureSettings, scenario, usageResult,
+  agents, host, hosts, launches, otherHost, workspaces, profiles, savedDisclosureSettings, scenario, sessions, usageResult,
 } from '../fixtures';
+
+if (scenario === 'auto-profile-composer') {
+  const running = sessions[0];
+  const design = profiles.find(profile => profile.id === 'design');
+  agents.push({ ...running, metadata: {
+    ...running.metadata,
+    'auto-profile.profileId': 'design',
+    'auto-profile.profileName': design?.name ?? '界面设计',
+    'auto-profile.source': 'default',
+  } });
+}
+
+const autoProfileStates = new Map<string, AutoProfileState>();
+function autoProfileStateFor(hostId: string): AutoProfileState {
+  let state = autoProfileStates.get(hostId);
+  if (!state) {
+    state = {
+      lastSelectedProfileId: scenario === 'auto-profile-composer' && hostId === otherHost.id
+        ? 'docs'
+        : scenario === 'auto-profile-composer' || scenario === 'settings' || scenario === 'settings-auto-profile-subscribe-error'
+          ? 'design' : null,
+    };
+    autoProfileStates.set(hostId, state);
+  }
+  return state;
+}
+const autoProfileListeners = new Map<string, Set<(state: AutoProfileState) => void>>();
+export function readAutoProfileState(hostId = host.id) {
+  return { ...autoProfileStateFor(hostId) };
+}
+async function getAutoProfileState(hostId: string) {
+  return getAutoProfileStateRpc.output.parse({ ...autoProfileStateFor(hostId) });
+}
+async function setAutoProfileLastSelected(hostId: string, input: unknown) {
+  const { profileId } = setLastSelectedProfileRpc.input.parse(input);
+  const state = setLastSelectedProfileRpc.output.parse({ lastSelectedProfileId: profileId });
+  autoProfileStates.set(hostId, state);
+  for (const listener of autoProfileListeners.get(hostId) ?? []) listener({ ...state });
+  return { ...state };
+}
 
 async function inferProfiles(input: RpcInput<typeof inferProfilesRpc>) {
   const { agentIds } = inferProfilesRpc.input.parse(input);
@@ -46,13 +91,41 @@ async function readUsage(hostId: string, input: RpcInput<typeof usageRpc>) {
   return usageRpc.output.parse({ results });
 }
 
-export function useRpc(contract: typeof inferProfilesRpc | typeof usageRpc) {
+export function useRpc(contract: typeof inferProfilesRpc | typeof usageRpc | typeof getAutoProfileStateRpc | typeof setLastSelectedProfileRpc) {
   const hostId = useContext(RpcHost);
-  return useCallback((input: { agentIds: string[] }) => {
-    if (contract === inferProfilesRpc) return inferProfiles(input);
-    if (contract === usageRpc) return readUsage(hostId, input);
+  return useCallback((input: { agentIds?: string[]; profileId?: string | null }) => {
+    if (contract === inferProfilesRpc) return inferProfiles(input as RpcInput<typeof inferProfilesRpc>);
+    if (contract === usageRpc) return readUsage(hostId, input as RpcInput<typeof usageRpc>);
+    if (contract === getAutoProfileStateRpc) return getAutoProfileState(hostId);
+    if (contract === setLastSelectedProfileRpc) return setAutoProfileLastSelected(hostId, input);
     throw new Error('预览不支持此 RPC');
   }, [contract, hostId]);
+}
+
+const liveSubscription = { status: 'live' as const };
+export function useSubscription(contract: unknown, _input: unknown, onEvent: (event: AutoProfileState) => void) {
+  const hostId = useContext(RpcHost);
+  const handler = useRef(onEvent);
+  handler.current = onEvent;
+  useEffect(() => {
+    if (contract !== watchAutoProfileStateSubscription) throw new Error('预览不支持此订阅');
+    const listener = (state: AutoProfileState) => handler.current({ ...state });
+    let listeners = autoProfileListeners.get(hostId);
+    if (!listeners) {
+      listeners = new Set();
+      autoProfileListeners.set(hostId, listeners);
+    }
+    listeners.add(listener);
+    return () => { listeners?.delete(listener); };
+  }, [contract, hostId]);
+  return liveSubscription;
+}
+
+export const ComposerContext = createContext<PluginComposer | null>(null);
+export function useComposer() {
+  const composer = useContext(ComposerContext);
+  if (!composer) throw new Error('预览缺少会话编辑器上下文');
+  return composer;
 }
 
 const listeners = new Set<() => void>();
@@ -122,9 +195,31 @@ type DirectoryObserver = {
 };
 const directories = new Map<DirectoryObserver, string>();
 export const archiveCalls: { serverId: string; agentId: string }[] = [];
+export const workspaceArchiveCalls: { serverId: string; workspaceId: string }[] = [];
 const params = new URLSearchParams(location.search);
 export function getPaseoClient(hostId: string) {
-  return { agents: {
+  return {
+    workspaces: {
+      ref(workspaceId: string) {
+        return {
+          async archive() {
+            workspaceArchiveCalls.push({ serverId: hostId, workspaceId });
+            if (params.has('archiveError')) {
+              return { requestId: '1', workspaceId, archivedAt: null, error: '演示主机工作区归档失败' };
+            }
+            const index = workspaces.findIndex(ws => ws.hostId === hostId && ws.id === workspaceId);
+            if (index < 0) throw new Error('演示工作区不存在');
+            workspaces.splice(index, 1);
+            for (let i = agents.length - 1; i >= 0; i--) {
+              if (agents[i].hostId === hostId && agents[i].workspaceId === workspaceId) agents.splice(i, 1);
+            }
+            listeners.forEach(listener => listener());
+            return { requestId: '1', workspaceId, archivedAt: new Date().toISOString(), error: null };
+          },
+        };
+      },
+    },
+    agents: {
     ref(agentId: string) {
       return { async archive() {
         archiveCalls.push({ serverId: hostId, agentId });
@@ -169,9 +264,12 @@ export function toggleActivity() {
   });
 }
 
-type Observer = { snapshot: () => void; update: () => void };
+type Observer = { snapshot: () => void; update: () => void; error?: (error: unknown) => void };
 const observers = new Set<Observer>();
 let failed = scenario === 'profiles-error';
+let observeCalls = 0;
+const observeFailure = scenario === 'settings-auto-profile-subscribe-error';
+export function readObserveCallCount() { return observeCalls; }
 export function recover() { failed = false; }
 export function renameProfile() {
   profiles[2] = { ...profiles[2], name: '手册编辑' };
@@ -183,29 +281,50 @@ export function renameProfileOffline() {
 export function reconnect() {
   observers.forEach(observer => observer.snapshot());
 }
-const paseo = {
-  config: {
-    async get() {
-      if (failed) throw new Error('演示主机暂时离线');
-      return { config: { agentProfiles: scenario === 'profiles-empty' ? [] : [...profiles] } };
-    },
-  },
-  observeEvents(events: string[]) {
-    if (!events.includes('status.daemon_config_changed')) throw new Error('预览仅支持配置订阅');
-    const subscriptions = new Set<Observer>();
-    return {
-      ready: Promise.resolve(),
-      subscribe(observer: Observer) {
-        observers.add(observer);
-        subscriptions.add(observer);
-        observer.snapshot();
-        return () => { observers.delete(observer); subscriptions.delete(observer); };
+function createPaseo(hostId: string) {
+  return {
+    config: {
+      async get() {
+        if (failed) throw new Error('演示主机暂时离线');
+        const selected = scenario === 'auto-profile-composer' && hostId === otherHost.id
+          ? profiles.filter(profile => profile.id === 'docs')
+          : scenario === 'profiles-empty' ? [] : profiles;
+        return { config: { agentProfiles: [...selected] } };
       },
-      async release() { subscriptions.forEach(observer => observers.delete(observer)); },
-    };
-  },
-};
-export const usePaseo = () => paseo;
+    },
+    observeEvents(events: string[]) {
+      if (!events.includes('status.daemon_config_changed')) throw new Error('预览仅支持配置订阅');
+      observeCalls += 1;
+      const subscriptions = new Set<Observer>();
+      return {
+        ready: observeFailure ? Promise.reject(new Error('演示配置订阅失败')) : Promise.resolve(),
+        subscribe(observer: Observer) {
+          observers.add(observer);
+          subscriptions.add(observer);
+          if (observeFailure) {
+            void Promise.resolve().then(() => {
+              if (subscriptions.has(observer)) observer.error?.(new Error('演示配置事件订阅失败'));
+            });
+          } else {
+            observer.snapshot();
+          }
+          return () => { observers.delete(observer); subscriptions.delete(observer); };
+        },
+        async release() { subscriptions.forEach(observer => observers.delete(observer)); },
+      };
+    },
+  };
+}
+const paseoByHost = new Map<string, ReturnType<typeof createPaseo>>();
+export function usePaseo() {
+  const hostId = useContext(RpcHost);
+  let paseo = paseoByHost.get(hostId);
+  if (!paseo) {
+    paseo = createPaseo(hostId);
+    paseoByHost.set(hostId, paseo);
+  }
+  return paseo;
+}
 
 type SettingsValues = Record<string, unknown>;
 type SettingsSnapshot =

@@ -711,7 +711,7 @@ async function check(page, url) {
   await sidebarHost('第二主机').waitFor();
   await dashboardHost('演示主机').waitFor();
   await dashboardHost('第二主机').waitFor();
-  assert.match(await sidebarHost('演示主机').getAttribute('aria-label'), /^演示主机，5 个工作区，已展开$/);
+  assert.match(await sidebarHost('演示主机').getAttribute('aria-label'), /^演示主机，4 个工作区，已展开$/);
   assert.match(await sidebarHost('第二主机').getAttribute('aria-label'), /^第二主机，1 个工作区，已展开$/);
   assert.match(await dashboardHost('演示主机').getAttribute('aria-label'), /^演示主机，11 个会话，已展开$/);
   assert.match(await dashboardHost('第二主机').getAttribute('aria-label'), /^第二主机，2 个会话，已展开$/);
@@ -720,6 +720,7 @@ async function check(page, url) {
   for (const prefix of ['子代理草稿，feat/sub', '子代理空目录，feat/empty', '后台工作区，chore/bg']) {
     assert.equal(await page.locator(`[aria-label^="${prefix}"]`).count(), 0, prefix);
   }
+  assert.equal(await page.locator('[aria-label^="侧栏工作区：空闲工作区"]').count(), 0, '零会话空工作区不出现行');
   assert.equal(await page.locator('[aria-label^="侧栏工作区：Studio core"]').count(), 0, '已归档空工作树不出现行');
   assert.equal(await page.locator('[aria-label^="core，"]').count(), 0, '已归档空工作树不出现项目头');
   await sidebarProject('海图工作室').waitFor();
@@ -735,20 +736,19 @@ async function check(page, url) {
   await row('混合子会话').waitFor();
   await shot('hosts-wide');
 
-  await page.getByRole('button', { name: '海图工作室，4 个工作区，已展开', exact: true }).click();
-  assert.equal(await page.getByRole('button', { name: '海图工作室，4 个工作区，已折叠', exact: true })
+  await page.getByRole('button', { name: '海图工作室，3 个工作区，已展开', exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: '海图工作室，3 个工作区，已折叠', exact: true })
     .getAttribute('aria-expanded'), 'false');
   await sidebarSession('布局设计').waitFor({ state: 'hidden' });
   await row('布局设计').waitFor();
-  await page.getByRole('button', { name: '海图工作室，4 个工作区，已折叠', exact: true }).click();
+  await page.getByRole('button', { name: '海图工作室，3 个工作区，已折叠', exact: true }).click();
   await sidebarSession('布局设计').waitFor();
 
   await page.getByRole('button', { name: '在第二主机项目中新建工作区', exact: true }).click();
   assert.deepEqual(await page.evaluate(() => window.preview.visits.at(-1)), { projectId: 'atlas', serverId: 'second' });
   await sidebarSession('第二主机布局').click();
   assert.deepEqual(await page.evaluate(() => window.preview.visits.at(-1)), { agentId: 'layout', serverId: 'second' });
-  await page.locator('[aria-label^="侧栏工作区：空闲工作区"]').click();
-  assert.deepEqual(await page.evaluate(() => window.preview.visits.at(-1)), { workspaceId: 'idle', serverId: 'preview' });
+  assert.equal(await page.locator('[aria-label^="侧栏工作区：空闲工作区"]').count(), 0);
 
   await search.fill('子代理草稿');
   await dashboardHost('演示主机').filter({ hasText: '1 个会话' }).waitFor();
@@ -793,6 +793,129 @@ async function check(page, url) {
   await sidebarHost('演示主机').waitFor();
   await sidebarSession('子代理草稿').waitFor();
   await shot('hosts-wide-dark');
+
+  // 侧栏悬停操作只在悬停或键盘聚焦时显示；右键菜单支持置顶、会话归档与工作区整体归档。
+  {
+    const button = name => page.getByRole('button', { name, exact: true });
+    const pin = name => button(`置顶会话树：${name}`);
+    const unpin = name => button(`取消置顶会话树：${name}`);
+    const opacity = locator => locator.evaluate(el => getComputedStyle(el.parentElement).opacity);
+    const menu = page.getByTestId('sidebar-context-menu');
+    const menuItem = name => menu.getByRole('menuitem', { name, exact: true });
+    const workspaceArchiveCalls = () => page.evaluate(() => window.preview.workspaceArchiveCalls);
+    const archiveCalls = () => page.evaluate(() => window.preview.archiveCalls);
+    const prompt = page.getByTestId('sidebar-archive-confirm');
+
+    await open(wide, 'light', 'hosts');
+    await sidebarSession('混合根会话').click();
+    await page.mouse.move(0, 0);
+    assert.equal(await opacity(pin('混合根会话')), '0', '点击会话行后移开指针，悬停操作应隐藏');
+    await sidebarSession('混合根会话').hover();
+    assert.equal(await opacity(pin('混合根会话')), '1', '悬停会话行时悬停操作应显示');
+    await shot('sidebar-hover-actions');
+    await page.mouse.move(0, 0);
+    assert.equal(await opacity(pin('混合根会话')), '0');
+
+    await sidebarSession('混合根会话').click({ button: 'right' });
+    await menu.waitFor();
+    const menuBox = await menu.boundingBox();
+    assert.ok(menuBox.x >= 8 && menuBox.y >= 8 &&
+      menuBox.x + menuBox.width <= wide.width - 8 && menuBox.y + menuBox.height <= wide.height - 8,
+      '右键菜单应夹在视口内');
+    const menuText = await menu.innerText();
+    assert.match(menuText, /混合根会话/);
+    assert.match(menuText, /工作区：混合目录/);
+    assert.equal(await menuItem('置顶会话树').isDisabled(), false);
+    assert.equal(await menuItem('归档会话…').isDisabled(), false);
+    assert.equal(await menuItem('归档整个工作区…').isDisabled(), true, '同工作区有运行中会话时禁用整体归档');
+    await shot('sidebar-context-menu-disabled-workspace');
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'hidden' });
+
+    await sidebarSession('混合根会话').click({ button: 'right' });
+    await menuItem('置顶会话树').click();
+    await menu.waitFor({ state: 'hidden' });
+    await unpin('混合根会话').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.preview.settingsSnapshot('sidebar-pins').values.roots),
+      ['["preview","30000000-0000-4000-8000-000000000002"]']);
+    await sidebarSession('混合根会话').click({ button: 'right' });
+    await menuItem('取消置顶会话树').waitFor();
+    await shot('sidebar-context-menu-unpin');
+    await menuItem('取消置顶会话树').click();
+    await pin('混合根会话').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.preview.settingsSnapshot('sidebar-pins').values.roots), []);
+
+    await open(wide, 'light', 'sidebar');
+    await sidebarSession('使用说明').focus();
+    assert.equal(await sidebarSession('使用说明').getAttribute('aria-keyshortcuts'), 'P A W');
+    await sidebarSession('使用说明').press('w');
+    await prompt.waitFor();
+    assert.match(await prompt.innerText(),
+      /归档整个工作区「指南」？\s*主机：演示主机（preview）\s*将一并归档该工作区内的 2 个会话。/);
+    await prompt.getByRole('button', { name: '取消', exact: true }).click();
+    await prompt.waitFor({ state: 'hidden' });
+
+    await sidebarSession('使用说明').click({ button: 'right' });
+    await menu.waitFor();
+    assert.equal(await menuItem('归档整个工作区…').isDisabled(), false);
+    assert.equal(await menuItem('归档会话…').isDisabled(), false);
+    await shot('sidebar-context-menu');
+    await menuItem('归档整个工作区…').click();
+    await menu.waitFor({ state: 'hidden' });
+    await prompt.waitFor();
+    assert.match(await prompt.innerText(),
+      /归档整个工作区「指南」？\s*主机：演示主机（preview）\s*将一并归档该工作区内的 2 个会话。/);
+    await shot('sidebar-workspace-archive-confirm');
+    await prompt.getByRole('button', { name: '确认归档', exact: true }).click();
+    await prompt.waitFor({ state: 'hidden' });
+    await sidebarSession('使用说明').waitFor({ state: 'hidden' });
+    await sidebarSession('归档校对').waitFor({ state: 'hidden' });
+    await row('使用说明').waitFor({ state: 'hidden' });
+    await row('归档校对').waitFor({ state: 'hidden' });
+    assert.match(await sidebarHost('演示主机').getAttribute('aria-label'), /^演示主机，2 个工作区，已展开$/);
+    assert.deepEqual(await workspaceArchiveCalls(), [{ serverId: 'preview', workspaceId: 'guide' }]);
+    assert.deepEqual(await archiveCalls(), []);
+    await shot('sidebar-workspace-archived');
+
+    await open(wide, 'light', 'sidebar');
+    await sidebarSession('归档校对').click({ button: 'right' });
+    await menuItem('归档会话…').click();
+    await prompt.waitFor();
+    assert.match(await prompt.innerText(), /归档「归档校对」？/);
+    assert.doesNotMatch(await prompt.innerText(), /最后一个会话/);
+    await prompt.getByRole('button', { name: '确认归档', exact: true }).click();
+    await prompt.waitFor({ state: 'hidden' });
+    await sidebarSession('归档校对').waitFor({ state: 'hidden' });
+    assert.deepEqual(await archiveCalls(), [{ serverId: 'preview', agentId: 'archive' }]);
+    assert.deepEqual(await workspaceArchiveCalls(), []);
+
+    await sidebarSession('使用说明').click({ button: 'right' });
+    await menuItem('归档会话…').click();
+    await prompt.waitFor();
+    assert.match(await prompt.innerText(),
+      /归档「使用说明」？\s*主机：演示主机（preview）\s*这是工作区「指南」中的最后一个会话，将一并归档该工作区。/);
+    await shot('sidebar-archive-confirm-last-session');
+    await prompt.getByRole('button', { name: '确认归档', exact: true }).click();
+    await prompt.waitFor({ state: 'hidden' });
+    await sidebarSession('使用说明').waitFor({ state: 'hidden' });
+    assert.deepEqual(await archiveCalls(), [
+      { serverId: 'preview', agentId: 'archive' },
+      { serverId: 'preview', agentId: 'docs' },
+    ]);
+    assert.deepEqual(await workspaceArchiveCalls(), [{ serverId: 'preview', workspaceId: 'guide' }]);
+    assert.equal(await page.locator('[aria-label^="侧栏工作区：指南"]').count(), 0);
+    await shot('sidebar-last-session-archived');
+
+    await open(wide, 'light', 'sidebar&archiveError=1');
+    await sidebarSession('使用说明').click({ button: 'right' });
+    await menuItem('归档整个工作区…').click();
+    await prompt.getByRole('button', { name: '确认归档', exact: true }).click();
+    await text('归档工作区「指南」失败：演示主机工作区归档失败').waitFor();
+    assert.deepEqual(await workspaceArchiveCalls(), [{ serverId: 'preview', workspaceId: 'guide' }]);
+    await sidebarSession('使用说明').waitFor();
+    await row('使用说明').waitFor();
+    await shot('sidebar-workspace-archive-error');
+  }
 
   // 活动状态与会话树共享同一份分页目录，侧栏操作只写入预览数据。
   {
@@ -1120,6 +1243,148 @@ async function check(page, url) {
     await page.goto(`${url}?theme=light&case=settings-invalid`);
     await text('已保存的折叠设置无法解析。').waitFor();
     await page.getByRole('button', { name: '恢复默认设置', exact: true }).waitFor();
+  }
+
+  // 自动配置：统一设置页、草稿会话自动应用/手动切换/模型偏离、紧凑运行中会话的配置标签与弹出层。
+  {
+    const autoProfileSwitch = page.getByTestId('settings-auto-profile-enabled');
+    const autoProfileDefault = page.getByTestId('settings-auto-profile-default').locator('select');
+
+    await page.setViewportSize(wide);
+    await page.goto(`${url}?theme=light&case=settings`);
+    await autoProfileSwitch.waitFor();
+    const autoProfileSection = page.getByTestId('auto-profile-settings');
+    const disclosureSection = page.getByTestId('disclosure-settings');
+    await autoProfileSection.getByText('自动配置', { exact: true }).waitFor();
+    await disclosureSection.getByText('折叠默认值', { exact: true }).waitFor();
+    assert.equal(await autoProfileSwitch.getAttribute('aria-checked'), 'true');
+    assert.equal(await autoProfileDefault.inputValue(), '__last__');
+    await page.getByTestId('settings-auto-profile-remembered').getByText('界面设计', { exact: true }).waitFor();
+    await autoProfileSwitch.click();
+    await page.locator('[data-testid="settings-auto-profile-enabled"][aria-checked="false"]').waitFor();
+    assert.equal(await autoProfileDefault.isDisabled(), true);
+    await autoProfileSwitch.click();
+    await page.locator('[data-testid="settings-auto-profile-enabled"][aria-checked="true"]').waitFor();
+    assert.equal(await autoProfileDefault.isDisabled(), false);
+    await autoProfileDefault.selectOption('review');
+    await page.waitForFunction(() => window.preview.settingsSnapshot('auto-profile').values.defaultProfileId === 'review');
+    assert.equal(await autoProfileDefault.inputValue(), 'review');
+    await autoProfileDefault.selectOption('__last__');
+    await page.waitForFunction(() => window.preview.settingsSnapshot('auto-profile').values.defaultProfileId === '__last__');
+    await shot('auto-profile-settings-wide-light');
+
+    await page.setViewportSize(compact);
+    await page.goto(`${url}?theme=dark&case=settings`);
+    await autoProfileSwitch.waitFor();
+    await page.getByTestId('auto-profile-settings').getByText('自动配置', { exact: true }).waitFor();
+    await page.getByTestId('disclosure-settings').getByText('折叠默认值', { exact: true }).waitFor();
+    assert.equal(await autoProfileSwitch.getAttribute('aria-checked'), 'true');
+    await page.getByTestId('settings-auto-profile-remembered').getByText('界面设计', { exact: true }).waitFor();
+    await shot('auto-profile-settings-compact-dark');
+
+    await page.setViewportSize(compact);
+    await page.goto(`${url}?theme=light&case=auto-profile-composer`);
+    const draftSelect = page.getByRole('combobox', { name: '配置文件', exact: true });
+    await draftSelect.waitFor();
+    await page.waitForFunction(() => window.preview.draftAgent()?.metadata?.['auto-profile.profileId'] === 'design');
+    assert.equal(await draftSelect.inputValue(), 'design');
+    assert.equal(await draftSelect.locator('option:checked').innerText(), '界面设计');
+    const defaultAgent = await page.evaluate(() => window.preview.draftAgent());
+    assert.equal(defaultAgent.metadata['auto-profile.draft'], true);
+    assert.equal(defaultAgent.metadata['auto-profile.source'], 'default');
+    assert.equal(defaultAgent.metadata['auto-profile.profileName'], '界面设计');
+    assert.equal(defaultAgent.provider, 'codex');
+    assert.equal(defaultAgent.model, 'gpt-5');
+    assert.equal(defaultAgent.mode, 'default');
+    assert.equal(defaultAgent.thinking, 'high');
+    assert.equal(defaultAgent.options.reasoningEffort, 'high');
+    await shot('auto-profile-draft-composer');
+
+    await draftSelect.selectOption('review');
+    await page.waitForFunction(() => {
+      const agent = window.preview.draftAgent();
+      return agent?.metadata?.['auto-profile.profileId'] === 'review'
+        && agent.metadata['auto-profile.source'] === 'manual'
+        && window.preview.autoProfileState().lastSelectedProfileId === 'review';
+    });
+    assert.equal(await draftSelect.inputValue(), 'review');
+    assert.equal(await draftSelect.locator('option:checked').innerText(), '质量审查');
+    const manualAgent = await page.evaluate(() => window.preview.draftAgent());
+    assert.equal(manualAgent.metadata['auto-profile.profileName'], '质量审查');
+    assert.equal(manualAgent.provider, 'claude');
+    assert.equal(manualAgent.model, 'sonnet');
+    assert.equal(manualAgent.mode, 'plan');
+    assert.deepEqual(await page.evaluate(() => window.preview.autoProfileState()), { lastSelectedProfileId: 'review' });
+    await shot('auto-profile-draft-manual');
+
+    await page.getByTestId('draft-diverge-model').click();
+    await page.waitForFunction(() => {
+      const agent = window.preview.draftAgent();
+      return agent?.metadata?.['auto-profile.profileId'] === '__none__' && agent.metadata['auto-profile.source'] === 'none';
+    });
+    assert.equal(await draftSelect.inputValue(), '__none__');
+    assert.equal(await draftSelect.locator('option:checked').innerText(), '无配置');
+    const divergedAgent = await page.evaluate(() => window.preview.draftAgent());
+    assert.equal(divergedAgent.model, 'gpt-5-mini');
+    assert.equal(divergedAgent.metadata['auto-profile.profileId'], '__none__');
+    assert.equal(divergedAgent.metadata['auto-profile.source'], 'none');
+    assert.deepEqual(await page.evaluate(() => window.preview.autoProfileState()), { lastSelectedProfileId: 'review' });
+    await shot('auto-profile-draft-diverged');
+
+    const runningPane = page.getByTestId('workspace-pane-preview');
+    const profilePill = runningPane.getByRole('button', { name: '配置文件：界面设计', exact: true });
+    await profilePill.waitFor();
+    assert.match(await profilePill.innerText(), /界面设计/);
+    const statsButtons = runningPane.getByRole('button', { name: /会话统计|Token 用量/ });
+    await statsButtons.first().waitFor();
+    assert.equal(await statsButtons.count(), 2);
+    await shot('auto-profile-running-composer');
+
+    await profilePill.click();
+    const popover = page.getByTestId('composer-pill-popover');
+    await popover.waitFor();
+    assert.equal(await page.getByRole('dialog').count(), 1);
+    await popover.getByText('界面设计', { exact: true }).waitFor();
+    await popover.getByText('来源：默认', { exact: true }).waitFor();
+    await popover.getByText('codex / gpt-5 / default / high', { exact: true }).waitFor();
+    await popover.getByText('配置提示词仅在创建会话时生效。', { exact: true }).waitFor();
+    await shot('auto-profile-pill-popover');
+    await page.getByTestId('close-popover').click();
+    await popover.waitFor({ state: 'hidden' });
+
+    assert.equal(await page.getByTestId('draft-host-label').innerText(), '演示主机');
+    await page.getByTestId('draft-switch-host').click();
+    await page.waitForFunction(() => {
+      const second = window.preview.draftAgent('second');
+      return second?.metadata?.['auto-profile.profileId'] === 'docs'
+        && second.metadata['auto-profile.source'] === 'default'
+        && window.preview.draftAgent('preview')?.metadata?.['auto-profile.profileId'] === '__none__';
+    });
+    assert.equal(await page.getByTestId('draft-host-label').innerText(), '第二主机');
+    assert.equal(await draftSelect.inputValue(), 'docs');
+    assert.equal(await draftSelect.locator('option:checked').innerText(), '文档编辑');
+    const secondAgent = await page.evaluate(() => window.preview.draftAgent('second'));
+    assert.equal(secondAgent.metadata['auto-profile.profileName'], '文档编辑');
+    assert.equal(secondAgent.provider, 'codex');
+    assert.equal(secondAgent.model, 'gpt-5-mini');
+    assert.equal(secondAgent.mode, 'default');
+    assert.equal(secondAgent.thinking, null);
+    assert.deepEqual(secondAgent.options, {});
+    assert.deepEqual(await page.evaluate(() => window.preview.autoProfileState('second')), { lastSelectedProfileId: 'docs' });
+    await shot('auto-profile-draft-host-switch');
+
+    await page.setViewportSize(wide);
+    await page.goto(`${url}?theme=light&case=settings-auto-profile-subscribe-error`);
+    await autoProfileSwitch.waitFor();
+    await page.getByTestId('settings-auto-profile-remembered').getByText('界面设计', { exact: true }).waitFor();
+    assert.equal(await autoProfileSwitch.getAttribute('aria-checked'), 'true');
+    assert.equal(await page.getByTestId('auto-profile-settings').getByText('无法读取自动配置。', { exact: true }).count(), 0);
+    const observeCalls = () => page.evaluate(() => window.preview.autoProfileObserveCalls());
+    assert.equal(await observeCalls(), 1);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForFunction(() => window.preview.autoProfileObserveCalls() >= 2);
+    assert.equal(await page.getByTestId('settings-auto-profile-remembered').getByText('界面设计', { exact: true }).count(), 1);
+    await shot('auto-profile-subscribe-error-recovered');
   }
 }
 

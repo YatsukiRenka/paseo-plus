@@ -5,6 +5,8 @@ import {
   useAgent, useAgents, useWorkspace, useWorkspaces,
 } from "@getpaseo/plugin/client";
 import { DashboardScreen } from "./client/dashboard-screen";
+import { ComposerProfileControl } from "./client/composer-profile-control";
+import { ComposerProfilePill } from "./client/composer-profile-pill";
 import { ComposerStats } from "./client/composer-stats";
 import { DetailScreen } from "./client/agent-detail";
 import { SidebarItem, AttentionCount } from "./client/sidebar-item";
@@ -52,8 +54,18 @@ export default function contribute(client: PluginClientContext) {
     client.addScreen({ id: "detail", title: "智能体详情", Component: withClientState(DetailScreen) }),
     client.addSidebarHeaderItem({ id: "dashboard", title: "团队看板", Component: Sidebar }),
     client.addSidebarView({ id: "team", title: "Paseo Plus", description: "按主机和项目查看会话树", Component: SidebarView }),
+    client.addComposerItem({ id: "profile", Component: ComposerProfileControl }),
     client.addComposerPillItem({ id: "session-stats", title: "当前会话用量", Component: ComposerStats }),
+    client.addComposerPillItem({ id: "active-profile", title: "配置文件", Component: ComposerProfilePill }),
     client.addSettingsScreen({ id: "disclosure", title: "Paseo Plus", icon: "ListTree", Component: DisclosureSettingsScreen }),
+    client.addCommandCenterItem({
+      id: "open-settings",
+      title: "Paseo Plus：打开设置",
+      icon: "ListTree",
+      context: "global",
+      keywords: ["paseo-plus", "auto-profile", "自动配置", "配置文件", "折叠", "设置", "profile", "settings"],
+      onSelect: ({ openSettings }) => openSettings("disclosure"),
+    }),
   ];
   return async () => {
     for (const remove of removers.reverse()) await remove();

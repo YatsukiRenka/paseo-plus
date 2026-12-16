@@ -53,7 +53,7 @@ function WorkspaceProbe({ item, store }: { item: WorkspaceRef; store: Store<Plug
 }
 
 export function useHostSnapshots(hosts: readonly HostSummary[]) {
-  const activity = useActivity(hosts);
+  const { activity, ready: activityReady } = useActivity(hosts);
   const scope = hosts.map(host => host.serverId).join("\u0000");
   const query = useMemo(() => ({ hosts: scope ? scope.split("\u0000") : [] }), [scope]);
   const agentRefs: readonly AgentRef[] = useAgents(query);
@@ -69,5 +69,5 @@ export function useHostSnapshots(hosts: readonly HostSummary[]) {
   ], [agentRefs, workspaceRefs, agentStore, workspaceStore]);
   const loading = (agentRefs.length > 0 && agents.length === 0)
     || (workspaceRefs.length > 0 && workspaces.length === 0);
-  return { agents, workspaces, probes, loading };
+  return { agents, workspaces, probes, loading, activityReady };
 }
