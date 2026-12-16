@@ -5,7 +5,10 @@ import {
   agentDisclosureKey, clearChangedDefaults, isDisclosureCollapsed, projectDisclosureKey,
   toggleDisclosureOverride, workspaceDisclosureKey, type DisclosureDefaults,
 } from "../shared/disclosure.ts";
-import { disclosureDefaults, disclosureSettings, folderSettings } from "../shared/settings.ts";
+import {
+  defaultSidebarShortcuts, disclosureDefaults, disclosureSettings, folderSettings, hasDuplicateShortcuts,
+  normalizeShortcutKey, sidebarShortcutsSettings,
+} from "../shared/settings.ts";
 
 const defaults: DisclosureDefaults = { hosts: false, projects: false, subagents: true };
 
@@ -152,4 +155,54 @@ test("保存失败回退到已加载的状态，刷新时不自动重试", async
   await queue.flush({}, defaults, "r1", async () => false);
   assert.deepEqual(queue.getSnapshot(), {});
   await queue.flush({}, defaults, "r1", async () => assert.fail("刷新时不应写入"));
+});
+
+test("侧边栏快捷键默认关闭并使用设备范围与单字符配置", () => {
+  assert.equal(sidebarShortcutsSettings.id, "sidebar-shortcuts");
+  assert.equal(sidebarShortcutsSettings.scope, "device");
+  assert.deepEqual(sidebarShortcutsSettings.schema.parse({}), {
+    enabled: false, pin: "p", archiveSession: "a", archiveWorkspace: "w",
+  });
+  assert.deepEqual(defaultSidebarShortcuts, {
+    enabled: false, pin: "p", archiveSession: "a", archiveWorkspace: "w",
+  });
+  assert.deepEqual(sidebarShortcutsSettings.schema.parse({ enabled: true, pin: "" }), {
+    enabled: true, pin: "", archiveSession: "a", archiveWorkspace: "w",
+  });
+  const duplicate = sidebarShortcutsSettings.schema.safeParse({
+    enabled: true, pin: "a", archiveSession: "a", archiveWorkspace: "w",
+  });
+  assert.equal(duplicate.success, false);
+  assert.equal(duplicate.error?.issues[0]?.message, "快捷键不能与其他操作重复");
+  assert.equal(sidebarShortcutsSettings.schema.safeParse({
+    enabled: true, pin: "", archiveSession: "", archiveWorkspace: "w",
+  }).success, true);
+  assert.equal(sidebarShortcutsSettings.schema.safeParse({
+    enabled: true, pin: "a", archiveSession: "a", archiveWorkspace: "a",
+  }).success, false);
+  assert.throws(() => sidebarShortcutsSettings.schema.parse({ pin: "pp" }));
+  assert.throws(() => sidebarShortcutsSettings.schema.parse({ pin: "P" }));
+  assert.throws(() => sidebarShortcutsSettings.schema.parse({ pin: "!" }));
+});
+
+test("侧边栏快捷键输入规范化为单个小写字母或数字并拦截非法字符", () => {
+  assert.equal(normalizeShortcutKey("f", "p"), "f");
+  assert.equal(normalizeShortcutKey("pa", "p"), "a");
+  assert.equal(normalizeShortcutKey("ap", "p"), "a");
+  assert.equal(normalizeShortcutKey("  F  "), "f");
+  assert.equal(normalizeShortcutKey("", "p"), "");
+  assert.equal(normalizeShortcutKey("   ", "p"), "");
+  assert.equal(normalizeShortcutKey("p", "p"), "p");
+  assert.equal(normalizeShortcutKey("P", "p"), "p");
+  assert.equal(normalizeShortcutKey("!", "p"), null);
+  assert.equal(normalizeShortcutKey("ab", "p"), null);
+});
+
+test("侧边栏快捷键重复检查忽略留空项", () => {
+  assert.equal(hasDuplicateShortcuts({ pin: "p", archiveSession: "a", archiveWorkspace: "w" }), false);
+  assert.equal(hasDuplicateShortcuts({ pin: "p", archiveSession: "p", archiveWorkspace: "w" }), true);
+  assert.equal(hasDuplicateShortcuts({ pin: "p", archiveSession: "a", archiveWorkspace: "p" }), true);
+  assert.equal(hasDuplicateShortcuts({ pin: "a", archiveSession: "a", archiveWorkspace: "a" }), true);
+  assert.equal(hasDuplicateShortcuts({ pin: "", archiveSession: "", archiveWorkspace: "" }), false);
+  assert.equal(hasDuplicateShortcuts({ pin: "p", archiveSession: "", archiveWorkspace: "p" }), true);
 });

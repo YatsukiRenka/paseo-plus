@@ -1,4 +1,4 @@
-import { useHosts, type PluginSidebarViewProps } from "@getpaseo/plugin/client";
+import { useHosts, useSettings, type PluginSidebarViewProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View, Platform, type ViewProps } from "react-native";
@@ -6,6 +6,9 @@ import {
   agentDisclosureKey, hostDisclosureKey, projectDisclosureKey, workspaceDisclosureKey,
 } from "../shared/disclosure";
 import { sessionKey } from "../shared/pins";
+import {
+  hasDuplicateShortcuts, sidebarShortcutsSettings, type SidebarShortcutsSettings,
+} from "../shared/settings";
 import type { PluginWorkspaceSnapshot } from "../shared/types";
 import {
   sidebarHosts, workspaceKey, type HostSummary, type SidebarProject, type SidebarRow,
@@ -75,20 +78,23 @@ function RowFrame({ theme, active, children, actions, always, onContextMenu }: {
   const [hovered, setHovered] = useState(false);
   const [actionFocused, setActionFocused] = useState(false);
   const { colors } = theme;
+  const showActions = Boolean(always || hovered || actionFocused);
   return (
     <View
       {...webContextMenu(onContextMenu)}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
       style={{
-        ...rowStyle, minHeight: ROW_HEIGHT, marginBottom: 4, paddingRight: 4, borderRadius: 6, gap: ROW_GAP,
+        ...rowStyle, minHeight: ROW_HEIGHT, marginBottom: 4, paddingRight: 4, borderRadius: 6,
         backgroundColor: active ? colors.surface2 : hovered ? colors.surface1 : "transparent",
       }}
     >
       {children}
       {actions && (
         <View {...rowFocus(setActionFocused)}
-          style={{ ...rowStyle, flexShrink: 0, gap: 2, opacity: always || hovered || actionFocused ? 1 : 0 }}>
+          style={showActions
+            ? { ...rowStyle, flexShrink: 0, gap: 2, marginLeft: 4, opacity: 1 }
+            : { position: "absolute", right: 0, width: 0, height: 0, overflow: "hidden", opacity: 0, pointerEvents: "none" }}>
           {actions}
         </View>
       )}
@@ -97,15 +103,16 @@ function RowFrame({ theme, active, children, actions, always, onContextMenu }: {
 }
 
 /** The clickable part of a row: focus and press land here without nesting another button. */
-function RowButton({ theme, active, label, onPress, paddingLeft, children, pin, archive, archiveWorkspace }: {
+function RowButton({ theme, active, label, onPress, paddingLeft, children, shortcuts, pin, archive, archiveWorkspace }: {
   theme: Theme; active: boolean; label: string; onPress(): void; paddingLeft: number; children: ReactNode;
+  shortcuts: SidebarShortcutsSettings | null;
   pin?(): void; archive?(): void; archiveWorkspace?(): void;
 }) {
   const [focused, setFocused] = useState(false);
   const { colors } = theme;
   return (
     <Pressable
-      {...titleKeys(pin, archive, archiveWorkspace)}
+      {...titleKeys(shortcuts, { pin, archive, archiveWorkspace })}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected: active }}
@@ -114,7 +121,7 @@ function RowButton({ theme, active, label, onPress, paddingLeft, children, pin, 
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       style={{
-        ...rowStyle, flex: 1, minWidth: 0, minHeight: ROW_HEIGHT, paddingLeft, paddingRight: 6,
+        ...rowStyle, flex: 1, minWidth: 0, minHeight: ROW_HEIGHT, paddingLeft, paddingRight: 4,
         borderRadius: 6, gap: ROW_GAP,
         outlineWidth: focused ? 2 : 0, outlineColor: colors.accent, outlineStyle: "solid", outlineOffset: -2,
       }}
@@ -142,7 +149,7 @@ function CountCapsule({ theme, label, count, open, onPress, summary }: {
       onHoverOut={() => setHovered(false)}
       style={{
         ...rowStyle, height: 18, paddingLeft: 6, paddingRight: 3, borderRadius: 9, gap: 2, flexShrink: 0,
-        backgroundColor: hovered ? colors.surface2 : colors.surface1,
+        marginLeft: 4, backgroundColor: hovered ? colors.surface2 : colors.surface1,
       }}
     >
       {summary && <StatusGlyph value={summary} />}
@@ -269,11 +276,12 @@ function ArchivePrompt({ theme, archive }: { theme: Theme; archive: Archive }) {
   );
 }
 
-function SessionTree({ theme, project, collapsed, toggle, navigation, active, dismiss, pins, archive, always, workspaces, onMenu }: {
+function SessionTree({ theme, project, collapsed, toggle, navigation, active, dismiss, pins, archive, always, shortcuts, workspaces, onMenu }: {
   theme: Theme; project: SidebarProject; collapsed: (key: string) => boolean;
   toggle(key: string): void; navigation: PluginSidebarViewProps["navigation"];
   active: PluginSidebarViewProps["active"]; dismiss(): void;
   pins: ReturnType<typeof usePins>; archive: Archive; always: boolean;
+  shortcuts: SidebarShortcutsSettings | null;
   workspaces: ReadonlyMap<string, PluginWorkspaceSnapshot>;
   onMenu(menu: MenuState): void;
 }) {
@@ -292,7 +300,7 @@ function SessionTree({ theme, project, collapsed, toggle, navigation, active, di
             workspaceKey(active.workspace.hostId, active.workspace.id) === workspaceKey(ws.hostId, ws.id);
           return (
             <RowFrame key={"w:" + workspaceKey(ws.hostId, ws.id)} theme={theme} active={selected}>
-              <RowButton theme={theme} active={selected}
+              <RowButton theme={theme} active={selected} shortcuts={shortcuts}
                 label={`侧栏工作区：${name}，${status.text}`}
                 onPress={() => { navigation.openWorkspace(ws.ref); dismiss(); }}
                 paddingLeft={paddingLeft}>
@@ -330,7 +338,7 @@ function SessionTree({ theme, project, collapsed, toggle, navigation, active, di
               {root && <Shortcut theme={theme} name="FolderArchive" always={always}
                 label={`归档工作区：${name}`} onPress={requestWs} />}
             </>}>
-            <RowButton theme={theme} active={selected} pin={pin} archive={request} archiveWorkspace={requestWs}
+            <RowButton theme={theme} active={selected} shortcuts={shortcuts} pin={pin} archive={request} archiveWorkspace={requestWs}
               label={`侧栏会话：${name}，${status.text}${row.count ? `，${row.count} 个子会话` : ""}${pinned ? "，已置顶" : ""}`}
               onPress={() => { navigation.openAgent(agent.ref); dismiss(); }}
               paddingLeft={paddingLeft}>
@@ -363,7 +371,10 @@ export function SidebarView(props: PluginSidebarViewProps) {
   const { agents, workspaces, probes, loading: hostsLoading, activityReady } = useHostSnapshots(hosts);
   const pins = usePins();
   const archive = useArchive(hosts, workspaces, agents, activityReady);
-  const always = alwaysShowActions(props.layout.compact);
+  const shortcutsState = useSettings(sidebarShortcutsSettings);
+  const shortcuts = shortcutsState.status === "ready" && shortcutsState.values.enabled &&
+    !hasDuplicateShortcuts(shortcutsState.values) ? shortcutsState.values : null;
+  const always = alwaysShowActions();
   const groups = useMemo(() => sidebarHosts(hosts, workspaces, agents, pins.pins), [hosts, workspaces, agents, pins.pins]);
   const wsByKey = useMemo(() => new Map(workspaces.map(ws => [workspaceKey(ws.hostId, ws.id), ws])), [workspaces]);
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -421,7 +432,7 @@ export function SidebarView(props: PluginSidebarViewProps) {
                       onNew={project.project ? () => navigation.openProject(project.project!) : undefined} />
                     {open && (
                       <SessionTree theme={theme} project={project} collapsed={collapsed} toggle={toggle}
-                        pins={pins} archive={archive} always={always} workspaces={wsByKey}
+                        pins={pins} archive={archive} always={always} shortcuts={shortcuts} workspaces={wsByKey}
                         onMenu={setMenu} navigation={navigation}
                         active={active} dismiss={dismiss} />
                     )}
@@ -446,9 +457,6 @@ export function SidebarView(props: PluginSidebarViewProps) {
       {menu && menuView && (
         <SidebarContextMenu theme={theme} x={menu.x} y={menu.y} title={menuView.title}
           workspaceName={menuView.workspaceName} items={menuView.items} onDismiss={() => setMenu(null)} />
-      )}
-      {!archive.target && props.layout.platform === "web" && (
-        <Text style={[meta, { padding: 8 }]}>聚焦标题后，P 切换整树置顶（仅主会话），A 归档会话，W 归档整个工作区。</Text>
       )}
     </View>
   );

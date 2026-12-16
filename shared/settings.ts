@@ -31,6 +31,43 @@ export const autoProfileSettings = defineSettings({
 
 export type AutoProfileSettings = z.infer<typeof autoProfileSettings.schema>;
 
+export const shortcutKeySchema = z.string().max(1).regex(/^[a-z0-9]?$/);
+
+type ShortcutKeyValues = { pin: string; archiveSession: string; archiveWorkspace: string };
+
+export function hasDuplicateShortcuts(values: ShortcutKeyValues): boolean {
+  const keys = [values.pin, values.archiveSession, values.archiveWorkspace].filter(key => key.length > 0);
+  return new Set(keys).size !== keys.length;
+}
+
+export const sidebarShortcutsSettings = defineSettings({
+  id: "sidebar-shortcuts",
+  scope: "device",
+  version: 1,
+  schema: z.object({
+    enabled: z.boolean().default(false),
+    pin: shortcutKeySchema.default("p"),
+    archiveSession: shortcutKeySchema.default("a"),
+    archiveWorkspace: shortcutKeySchema.default("w"),
+  }).refine(values => !hasDuplicateShortcuts(values), { message: "快捷键不能与其他操作重复" }),
+});
+
+export type SidebarShortcutsSettings = z.infer<typeof sidebarShortcutsSettings.schema>;
+
+export const defaultSidebarShortcuts: SidebarShortcutsSettings = sidebarShortcutsSettings.schema.parse({});
+
+export function normalizeShortcutKey(input: string, previous = ""): string | null {
+  const trimmed = input.trim().toLowerCase();
+  if (!trimmed) return "";
+  let candidate = trimmed;
+  const prior = previous.trim().toLowerCase();
+  if (candidate.length > 1 && prior && candidate.includes(prior)) {
+    const remaining = candidate.replace(prior, "");
+    if (remaining.length === 1) candidate = remaining;
+  }
+  return candidate.length === 1 && /^[a-z0-9]$/.test(candidate) ? candidate : null;
+}
+
 const folderSchema = z.object({
   collapsed: z.record(z.string().regex(/^[hpw]:.+/), z.boolean()).default({}),
 });

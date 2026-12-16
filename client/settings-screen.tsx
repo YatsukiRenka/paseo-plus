@@ -1,9 +1,12 @@
 import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { SettingsCard, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
-import type { ReactNode } from "react";
+import { SettingsCard, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch, TextInput } from "@getpaseo/plugin/client/ui";
+import { useEffect, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { LAST_SELECTED_PROFILE_ID } from "../shared/auto-profile";
-import { autoProfileSettings, disclosureSettings, type DisclosureSettings } from "../shared/settings";
+import {
+  autoProfileSettings, disclosureSettings, hasDuplicateShortcuts, normalizeShortcutKey, sidebarShortcutsSettings,
+  type DisclosureSettings, type SidebarShortcutsSettings,
+} from "../shared/settings";
 import { Button } from "./agent-detail";
 import { useAgentProfiles } from "./use-agent-profiles";
 import { useAutoProfileState } from "./use-auto-profile-state";
@@ -53,6 +56,7 @@ export function DisclosureSettingsScreen({ theme, host }: PluginSurfaceProps) {
     <View style={{ gap: 8 }}>
       <AutoProfileSettingsSection key={host.id} theme={theme} />
       <DisclosureDefaultsSection theme={theme} />
+      <SidebarShortcutsSection theme={theme} />
     </View>
   );
 }
@@ -217,6 +221,130 @@ function DisclosureDefaultsSection({ theme }: { theme: Theme }) {
           <Notice theme={theme}>侧栏和看板共用默认值，分别在本机记住主机、项目和工作区的折叠状态。子代理和筛选时的手动调整不保存。</Notice>
         </View>
       )}
+    </SettingsSection>
+  );
+}
+
+type ShortcutField = "pin" | "archiveSession" | "archiveWorkspace";
+
+function ShortcutKeycap({ theme, value, editable, testID, onChangeText }: {
+  theme: Theme; value: string; editable: boolean; testID: string; onChangeText(text: string): void;
+}) {
+  const { colors, fontSize } = theme;
+  return (
+    <TextInput
+      testID={testID}
+      value={value.toUpperCase()}
+      editable={editable}
+      placeholder="无"
+      placeholderTextColor={colors.foregroundMuted}
+      maxLength={2}
+      autoCapitalize="characters"
+      autoCorrect={false}
+      onChangeText={onChangeText}
+      style={{
+        width: 48, height: 30, padding: 0, textAlign: "center",
+        color: colors.foreground, fontSize: fontSize?.base ?? 14, fontWeight: "700",
+        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+        borderWidth: 1, borderColor: colors.border, borderRadius: 6, backgroundColor: colors.surface2,
+        opacity: editable ? 1 : 0.5,
+      }}
+    />
+  );
+}
+
+function SidebarShortcutsSection({ theme }: { theme: Theme }) {
+  const settings = useSettings(sidebarShortcutsSettings);
+  const [duplicate, setDuplicate] = useState<{ revision: string; field: ShortcutField } | null>(null);
+  const { colors, fontSize } = theme;
+  const info = "仅保存在当前设备；开启后在侧边栏聚焦会话标题时按单键触发。";
+  useEffect(() => {
+    if (settings.status !== "ready") setDuplicate(null);
+  }, [settings.status]);
+
+  if (settings.status === "loading") {
+    return (
+      <SettingsSection title="侧边栏快捷键" info={info} testID="shortcuts-settings">
+        <SettingsCard>
+          <View style={{ padding: 12 }}>
+            <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>正在读取快捷键设置…</Text>
+          </View>
+        </SettingsCard>
+      </SettingsSection>
+    );
+  }
+  if (settings.status === "error") {
+    return (
+      <Failure theme={theme} sectionTitle="侧边栏快捷键" testID="shortcuts-settings" info={info} title="无法读取快捷键设置。" detail={settings.error}
+        actions={<Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />} />
+    );
+  }
+  if (settings.status === "invalid") {
+    return (
+      <Failure theme={theme} sectionTitle="侧边栏快捷键" testID="shortcuts-settings" info={info} title="已保存的快捷键设置无法解析。" detail={`${settings.error} 原始数据仍保留。`}
+        actions={<>
+          <Action theme={theme} label="恢复默认设置" onPress={() => void settings.reset()} />
+          <Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />
+        </>} />
+    );
+  }
+
+  const { values, revision, saving, saveError } = settings;
+  const activeDuplicate = duplicate?.revision === revision ? duplicate.field : null;
+  function updateKey(field: ShortcutField, text: string) {
+    const nextKey = normalizeShortcutKey(text, values[field]);
+    if (nextKey === null) return;
+    const next: SidebarShortcutsSettings = { ...values, [field]: nextKey };
+    if (hasDuplicateShortcuts(next)) {
+      setDuplicate({ revision, field });
+      return;
+    }
+    setDuplicate(null);
+    void settings.save(next, revision);
+  }
+  const duplicateError = (field: ShortcutField) => activeDuplicate === field ? "快捷键不能与其他操作重复" : undefined;
+
+  return (
+    <SettingsSection title="侧边栏快捷键" info={info} testID="shortcuts-settings">
+      <SettingsCard>
+        <SettingsSwitch testID="settings-shortcuts-enabled" label="启用侧边栏单键快捷键"
+          hint="默认关闭；关闭时聚焦会话行不会响应单键操作。"
+          value={values.enabled} disabled={saving}
+          onValueChange={(value) => {
+            setDuplicate(null);
+            void settings.save({ ...values, enabled: value }, revision);
+          }} />
+        <SettingsRow label="置顶 / 取消置顶会话树" hint="仅对顶层主会话生效；留空则停用此键。"
+          error={duplicateError("pin")}>
+          <ShortcutKeycap theme={theme} testID="settings-shortcut-pin" value={values.pin}
+            editable={values.enabled && !saving}
+            onChangeText={(text) => updateKey("pin", text)} />
+        </SettingsRow>
+        <SettingsRow label="归档当前会话" hint="弹出会话归档确认；留空则停用此键。"
+          error={duplicateError("archiveSession")}>
+          <ShortcutKeycap theme={theme} testID="settings-shortcut-archive-session" value={values.archiveSession}
+            editable={values.enabled && !saving}
+            onChangeText={(text) => updateKey("archiveSession", text)} />
+        </SettingsRow>
+        <SettingsRow label="归档整个工作区" hint="弹出工作区整体归档确认；留空则停用此键。"
+          error={duplicateError("archiveWorkspace")}>
+          <ShortcutKeycap theme={theme} testID="settings-shortcut-archive-workspace" value={values.archiveWorkspace}
+            editable={values.enabled && !saving}
+            onChangeText={(text) => updateKey("archiveWorkspace", text)} />
+        </SettingsRow>
+      </SettingsCard>
+      {saveError ? (
+        <View style={{ paddingHorizontal: 12, paddingTop: 8, gap: 8 }}>
+          <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: fontSize?.sm ?? 12 }}>
+            {saveError}
+          </Text>
+          <Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />
+        </View>
+      ) : saving ? (
+        <View style={{ paddingHorizontal: 12, paddingTop: 8 }}>
+          <Notice theme={theme}>正在保存…</Notice>
+        </View>
+      ) : null}
     </SettingsSection>
   );
 }

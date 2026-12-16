@@ -1,10 +1,11 @@
 import type { KeyboardEvent } from "react";
 import { Platform, type ViewProps } from "react-native";
+import type { SidebarShortcutsSettings } from "../shared/settings";
 
 type WebBlurEvent = Parameters<NonNullable<ViewProps["onBlur"]>>[0];
 
-export function alwaysShowActions(compact: boolean) {
-  if (compact || Platform.OS !== "web") return true;
+export function alwaysShowActions() {
+  if (Platform.OS !== "web") return true;
   const web = globalThis as { matchMedia?: (query: string) => { matches: boolean } };
   return web.matchMedia?.("(hover: none)").matches ?? false;
 }
@@ -23,20 +24,29 @@ export function rowFocus(setFocused: (value: boolean) => void) {
   };
 }
 
-export function titleKeys(pin?: () => void, archive?: () => void, archiveWorkspace?: () => void) {
-  if (Platform.OS !== "web" || (!pin && !archive && !archiveWorkspace)) return {};
+export function titleKeys(
+  shortcuts: SidebarShortcutsSettings | null,
+  handlers: { pin?(): void; archive?(): void; archiveWorkspace?(): void },
+) {
+  if (Platform.OS !== "web" || !shortcuts || !shortcuts.enabled) return {};
+  const active = [
+    { key: shortcuts.pin.toLowerCase(), action: handlers.pin },
+    { key: shortcuts.archiveSession.toLowerCase(), action: handlers.archive },
+    { key: shortcuts.archiveWorkspace.toLowerCase(), action: handlers.archiveWorkspace },
+  ].filter((binding): binding is { key: string; action: () => void } => !!binding.key && !!binding.action);
+  if (!active.length) return {};
   return {
-    "aria-keyshortcuts": [pin && "P", archive && "A", archiveWorkspace && "W"].filter(Boolean).join(" "),
+    "aria-keyshortcuts": active.map(binding => binding.key.toUpperCase()).join(" "),
     onKeyDown(event: KeyboardEvent<{ ownerDocument: { activeElement: unknown } }>) {
       if (event.target !== event.currentTarget || event.currentTarget.ownerDocument.activeElement !== event.currentTarget ||
           event.defaultPrevented || event.nativeEvent.isComposing ||
           event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       const key = event.key.toLowerCase();
-      const action = key === "p" ? pin : key === "a" ? archive : key === "w" ? archiveWorkspace : undefined;
-      if (!action) return;
+      const binding = active.find(item => item.key === key);
+      if (!binding) return;
       event.preventDefault();
       event.stopPropagation();
-      action();
+      binding.action();
     },
   };
 }

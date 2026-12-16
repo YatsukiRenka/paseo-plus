@@ -282,8 +282,9 @@ function Preview() {
   const Screen = screen?.Component;
   const Sidebar = sidebar.Component;
   const SidebarView = sidebarView.Component;
-  const showSidebar = (scenario === 'sidebar' || scenario === 'hosts' || scenario === 'activity' ||
-    (settingsMode && route.screenId !== 'disclosure')) && !props.layout.compact;
+  const compactSidebarPreview = scenario === 'sidebar-compact';
+  const showSidebar = compactSidebarPreview || ((scenario === 'sidebar' || scenario === 'hosts' || scenario === 'activity' ||
+    (settingsMode && route.screenId !== 'disclosure')) && !props.layout.compact);
   const sidebarWidth = scenario === 'hosts' ? 296 : 320;
   const content = <View style={{ flex: 1, flexDirection: 'row', backgroundColor: theme.colors.surface0 }}>
     {showSidebar && <View style={{ width: sidebarWidth, borderRightWidth: 1, borderColor: theme.colors.border,

@@ -775,9 +775,11 @@ async function check(page, url) {
   await dashboard.getByRole('button', { name: '打开会话，第二主机布局' }).click();
   assert.deepEqual(await page.evaluate(() => window.preview.visits.at(-1)), { agentId: 'layout', serverId: 'second' });
   const visits = await page.evaluate(() => window.preview.visits.length);
+  await sidebarSession('第二主机布局').hover();
   await page.locator('[aria-label="第二主机布局的1个子会话，已展开"]').click();
   await sidebarSession('第二主机子会话').waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => window.preview.visits.length), visits, '折叠子会话不应导航');
+  await sidebarSession('第二主机布局').hover();
   await page.locator('[aria-label="第二主机布局的1个子会话，已折叠"]').click();
   await sidebarSession('第二主机子会话').waitFor();
   assert.equal(await page.evaluate(() => window.preview.visits.length), visits, '展开子会话不应导航');
@@ -847,13 +849,11 @@ async function check(page, url) {
 
     await open(wide, 'light', 'sidebar');
     await sidebarSession('使用说明').focus();
-    assert.equal(await sidebarSession('使用说明').getAttribute('aria-keyshortcuts'), 'P A W');
+    assert.equal(await sidebarSession('使用说明').getAttribute('aria-keyshortcuts'), null, '默认不启用快捷键');
     await sidebarSession('使用说明').press('w');
-    await prompt.waitFor();
-    assert.match(await prompt.innerText(),
-      /归档整个工作区「指南」？\s*主机：演示主机（preview）\s*将一并归档该工作区内的 2 个会话。/);
-    await prompt.getByRole('button', { name: '取消', exact: true }).click();
-    await prompt.waitFor({ state: 'hidden' });
+    await page.waitForTimeout(50);
+    assert.equal(await prompt.count(), 0, '默认关闭快捷键时不响应 W');
+    assert.equal(await page.getByText(/聚焦标题后/).count(), 0, '侧栏不显示底部快捷键提示');
 
     await sidebarSession('使用说明').click({ button: 'right' });
     await menu.waitFor();
@@ -924,6 +924,7 @@ async function check(page, url) {
     const titles = rows => rows.evaluateAll(nodes => nodes.map(node =>
       node.getAttribute('aria-label').replace(/^侧栏会话：/, '').split('，')[0]));
     const button = name => page.getByRole('button', { name, exact: true });
+    const opacity = action => action.evaluate(el => getComputedStyle(el.parentElement).opacity);
     const leading = ['布局设计', '图例审查', '地图校对', '瓦片加载', '草稿同步', '素材整理'];
     async function checkOrder(expected) {
       for (const rows of [sessions, boardRows]) {
@@ -957,6 +958,7 @@ async function check(page, url) {
       await chip('全部', 10).click();
       await row('布局设计').click();
       for (const name of ['布局设计', '地图校对']) {
+        await sidebarSession(name).hover();
         await button(`${name}的1个子会话，已展开`).click();
         await button(`收起 ${name} 的子智能体`).click();
       }
@@ -967,6 +969,7 @@ async function check(page, url) {
       await checkOrder(['地图校对', '草稿同步', '素材整理', '布局设计']);
       assert.equal(await row('布局设计').getAttribute('aria-selected'), 'true');
       for (const name of ['布局设计', '地图校对']) {
+        await sidebarSession(name).hover();
         await button(`${name}的1个子会话，已折叠`).click();
         await button(`展开 ${name} 的子智能体`).click();
       }
@@ -978,6 +981,16 @@ async function check(page, url) {
     await chip('等待中', 2).waitFor();
     await shot('activity-compact-dark');
 
+    await page.setViewportSize(compact);
+    assert.equal(await page.evaluate(() => matchMedia('(hover: hover)').matches), true, '桌面浏览器应支持悬停');
+    await page.goto(`${url}?theme=light&case=sidebar-compact`);
+    const compactSession = sidebarSession('布局设计');
+    await compactSession.waitFor();
+    const compactPin = button('置顶会话树：布局设计');
+    assert.equal(await opacity(compactPin), '0', '紧凑窗口未悬停仍隐藏操作按钮');
+    assert.equal(await compactPin.locator('..').evaluate(el => el.getBoundingClientRect().width), 0,
+      '紧凑窗口未悬停操作区宽度仍为 0');
+
     await open(wide, 'light', 'activity');
     const quiet = sidebarSession('素材整理');
     const prompt = page.getByTestId('sidebar-archive-confirm');
@@ -987,12 +1000,24 @@ async function check(page, url) {
     const workspaces = page.locator('[aria-label^="侧栏工作区："], [aria-label*=" 个工作区，"]');
     const workspaceLabels = () => workspaces.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')));
     const before = await workspaceLabels();
+    assert.equal(await page.getByText(/聚焦标题后/).count(), 0, '侧栏底部不显示快捷键提示');
+    assert.equal(await quiet.getAttribute('aria-keyshortcuts'), null, '默认关闭单键快捷键');
     await quiet.press('p');
-    await button('取消置顶会话树：素材整理').waitFor();
-    assert.equal((await titles(sessions))[0], '素材整理');
-    await quiet.press('p');
-    await button('置顶会话树：素材整理').waitFor();
+    await quiet.press('a');
+    await page.waitForTimeout(50);
+    assert.equal(await button('取消置顶会话树：素材整理').count(), 0, '默认关闭时 P 不置顶');
+    assert.equal(await prompt.count(), 0, '默认关闭时 A 不打开归档确认');
+    assert.deepEqual(await page.evaluate(() => window.preview.settingsSnapshot('sidebar-pins').values.roots), []);
+    assert.deepEqual(await archiveCalls(), []);
     assert.deepEqual(await titles(sessions), original);
+    const frameBox = await quiet.locator('..').boundingBox();
+    const quietBox = await quiet.boundingBox();
+    assert.ok(frameBox && quietBox, '会话行应可见');
+    assert.ok(frameBox.x + frameBox.width - (quietBox.x + quietBox.width) <= 12,
+      '未悬停时会话行标题延伸至行尾');
+    const quietActions = button('归档会话：素材整理').locator('..');
+    assert.equal(await quietActions.evaluate(el => el.getBoundingClientRect().width), 0, '未悬停操作区宽度为 0');
+    assert.equal(await quietActions.evaluate(el => getComputedStyle(el).pointerEvents), 'none', '未悬停操作区不接收指针');
     await search.pressSequentially('pa');
     assert.equal(await search.inputValue(), 'pa');
     assert.equal(await prompt.count(), 0);
@@ -1001,10 +1026,11 @@ async function check(page, url) {
     await row('素材整理').waitFor();
 
     const pin = button('置顶会话树：地图校对');
-    const opacity = action => action.evaluate(el => getComputedStyle(el.parentElement).opacity);
     assert.equal(await opacity(pin), '0');
     await sidebarSession('地图校对').hover();
     assert.equal(await opacity(pin), '1');
+    const pinBox = await pin.boundingBox();
+    assert.ok(pinBox && pinBox.width >= 20, '悬停后操作按钮具有可点击宽度');
     await shot('activity-hover-pin');
     await pin.click();
     await sidebarSession('地图校对').hover();
@@ -1021,7 +1047,10 @@ async function check(page, url) {
       await sidebarSession(name).press('a');
       assert.equal(await prompt.count(), 0, name);
     }
-    await quiet.press('a');
+    await quiet.hover();
+    const archive = button('归档会话：素材整理');
+    assert.equal(await opacity(archive), '1');
+    await archive.click();
     await prompt.waitFor();
     assert.match(await prompt.getByRole('alert').innerText(), /归档「素材整理」？\s*主机：演示主机（preview）/);
     assert.deepEqual(await archiveCalls(), []);
@@ -1031,8 +1060,6 @@ async function check(page, url) {
     assert.deepEqual(await archiveCalls(), []);
     assert.deepEqual(await titles(sessions), original);
     await quiet.hover();
-    const archive = button('归档会话：素材整理');
-    assert.equal(await opacity(archive), '1');
     await archive.click();
     const confirm = prompt.getByRole('button', { name: '确认归档', exact: true });
     await confirm.waitFor();
@@ -1048,7 +1075,9 @@ async function check(page, url) {
     assert.deepEqual(await page.evaluate(() => window.preview.visits), []);
 
     await open(wide, 'dark', 'activity&archiveError=1');
-    await quiet.press('a');
+    await quiet.hover();
+    await archive.click();
+    await prompt.waitFor();
     await confirm.click();
     await text('归档「素材整理」失败：演示主机归档失败').waitFor();
     assert.deepEqual(await archiveCalls(), calls);
@@ -1243,6 +1272,52 @@ async function check(page, url) {
     await page.goto(`${url}?theme=light&case=settings-invalid`);
     await text('已保存的折叠设置无法解析。').waitFor();
     await page.getByRole('button', { name: '恢复默认设置', exact: true }).waitFor();
+
+    await page.setViewportSize(wide);
+    await page.goto(`${url}?theme=light&case=settings`);
+    const shortcutsSection = page.getByTestId('shortcuts-settings');
+    await shortcutsSection.waitFor();
+    const shortcutsSwitch = settingsSwitch('settings-shortcuts-enabled');
+    const pinInput = page.getByTestId('settings-shortcut-pin');
+    const archiveInput = page.getByTestId('settings-shortcut-archive-session');
+    const workspaceInput = page.getByTestId('settings-shortcut-archive-workspace');
+    assert.equal(await switchValue('settings-shortcuts-enabled'), 'false');
+    assert.equal(await pinInput.inputValue(), 'P');
+    assert.equal(await archiveInput.inputValue(), 'A');
+    assert.equal(await workspaceInput.inputValue(), 'W');
+    await shortcutsSection.getByText('仅保存在当前设备；开启后在侧边栏聚焦会话标题时按单键触发。', { exact: true }).waitFor();
+    await shortcutsSection.getByText('侧边栏快捷键', { exact: true }).waitFor();
+    await shortcutsSwitch.click();
+    await page.locator('[data-testid="settings-shortcuts-enabled"][aria-checked="true"]').waitFor();
+    await pinInput.fill('f');
+    await page.waitForFunction(() => window.preview.settingsSnapshot('sidebar-shortcuts').values.pin === 'f');
+    assert.equal(await pinInput.inputValue(), 'F');
+    await shot('shortcuts-settings');
+    await archiveInput.fill('f');
+    await shortcutsSection.getByText('快捷键不能与其他操作重复', { exact: true }).waitFor();
+    await page.waitForTimeout(50);
+    const shortcutValues = await page.evaluate(() => window.preview.settingsSnapshot('sidebar-shortcuts').values);
+    assert.equal(shortcutValues.pin, 'f');
+    assert.equal(shortcutValues.archiveSession, 'a');
+    assert.equal(shortcutValues.archiveWorkspace, 'w');
+    assert.equal(await archiveInput.inputValue(), 'A');
+
+    await openDashboard();
+    const shortcutPrompt = page.getByTestId('sidebar-archive-confirm');
+    await sidebarSession('使用说明').waitFor();
+    await sidebarSession('使用说明').focus();
+    assert.equal(await sidebarSession('使用说明').getAttribute('aria-keyshortcuts'), 'F A W');
+    await sidebarSession('使用说明').press('w');
+    await shortcutPrompt.waitFor();
+    assert.match(await shortcutPrompt.innerText(), /归档整个工作区「指南」？/);
+    await shortcutPrompt.getByRole('button', { name: '取消', exact: true }).click();
+    await shortcutPrompt.waitFor({ state: 'hidden' });
+    await sidebarSession('布局设计').focus();
+    await sidebarSession('布局设计').press('f');
+    await page.waitForFunction(() => window.preview.settingsSnapshot('sidebar-pins').values.roots.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.preview.settingsSnapshot('sidebar-pins').values.roots),
+      ['["preview","layout"]']);
+    assert.equal(await page.locator('[aria-label^="侧栏会话：布局设计"][aria-label*="已置顶"]').count(), 1);
   }
 
   // 自动配置：统一设置页、草稿会话自动应用/手动切换/模型偏离、紧凑运行中会话的配置标签与弹出层。
