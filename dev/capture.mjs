@@ -917,6 +917,38 @@ async function check(page, url) {
     await shot('sidebar-workspace-archive-error');
   }
 
+  // 运行时悬停/触摸模式切换应自动卸载或恢复内联操作按钮。
+  {
+    await open(wide, 'light', 'sidebar');
+    const inlineActions = page.getByRole('button',
+      { name: /置顶会话树：|取消置顶会话树：|归档会话：|归档工作区：/ });
+    assert.equal(await page.evaluate(() => matchMedia('(hover: hover)').matches), true);
+    assert.ok(await inlineActions.count() > 0, '桌面悬停模式应渲染内联操作按钮');
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await cdp.send('Emulation.setDeviceMetricsOverride',
+        { width: wide.width, height: wide.height, deviceScaleFactor: 1, mobile: true });
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+      await page.waitForFunction(() => matchMedia('(hover: none)').matches);
+      await page.waitForFunction(() => document.querySelectorAll(
+        '[aria-label^="置顶会话树："], [aria-label^="取消置顶会话树："], [aria-label^="归档会话："], [aria-label^="归档工作区："]'
+      ).length === 0);
+      assert.equal(await inlineActions.count(), 0, '切换触摸模式后内联操作按钮应自动卸载');
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false, maxTouchPoints: 1 });
+      await cdp.send('Emulation.setDeviceMetricsOverride',
+        { width: wide.width, height: wide.height, deviceScaleFactor: 1, mobile: false });
+      await page.waitForFunction(() => matchMedia('(hover: hover)').matches);
+      await page.waitForFunction(() => document.querySelectorAll(
+        '[aria-label^="置顶会话树："], [aria-label^="取消置顶会话树："], [aria-label^="归档会话："], [aria-label^="归档工作区："]'
+      ).length > 0);
+      assert.ok(await inlineActions.count() > 0, '切回桌面模式后内联操作按钮应自动恢复');
+    } finally {
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false, maxTouchPoints: 1 }).catch(() => {});
+      await cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
+      await cdp.detach();
+    }
+  }
+
   // 活动状态与会话树共享同一份分页目录，侧栏操作只写入预览数据。
   {
     const sessions = page.locator('[aria-label^="侧栏会话："]');
@@ -1463,6 +1495,110 @@ async function check(page, url) {
   }
 }
 
+async function checkMobileTouch(browser, url) {
+  const mobileContext = await browser.newContext({
+    viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+  });
+  try {
+    const page = await mobileContext.newPage();
+    page.setDefaultTimeout(5000);
+    page.on('pageerror', error => errors.push(error.stack));
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    const sidebarSession = name => page.locator(`[aria-label^="侧栏会话：${name}"]`);
+    const shot = async name => {
+      await page.screenshot({ path: join(shots, `${name}.png`), animations: 'disabled' });
+      console.log(name);
+    };
+
+    await page.goto(`${url}?theme=dark&case=sidebar`);
+    const docs = sidebarSession('使用说明');
+    await docs.waitFor();
+    assert.equal(await page.evaluate(() => matchMedia('(hover: none)').matches), true, '移动触摸上下文应匹配 hover: none');
+    assert.equal(await page.evaluate(() => matchMedia('(hover: hover)').matches), false);
+    assert.equal(await page.getByRole('button', { name: /置顶会话树：|取消置顶会话树：|归档会话：|归档工作区：/ }).count(), 0,
+      '触屏不渲染内联操作按钮');
+    const frameBox = await docs.locator('..').boundingBox();
+    const docsBox = await docs.boundingBox();
+    assert.ok(frameBox && docsBox, '移动会话行应可见');
+    assert.ok(frameBox.x + frameBox.width - (docsBox.x + docsBox.width) <= 12, '移动会话行延伸至行尾');
+
+    const cdp = await mobileContext.newCDPSession(page);
+    const sheet = page.getByRole('dialog', { name: '使用说明' });
+    const sheetButton = name => sheet.getByRole('button', { name, exact: true });
+    const pinRoots = () => page.evaluate(() => window.preview.settingsSnapshot('sidebar-pins').values.roots);
+    async function startTouch(locator) {
+      const box = await locator.boundingBox();
+      assert.ok(box, '长按目标应可见');
+      const touch = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2),
+        radiusX: 4, radiusY: 4, force: 1, id: 1 };
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touch] });
+    }
+    async function endTouch() {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    }
+    async function longPress(locator) {
+      await startTouch(locator);
+      await page.waitForTimeout(700);
+      await endTouch();
+      await page.waitForTimeout(100);
+    }
+
+    await startTouch(docs);
+    await page.waitForTimeout(700);
+    await sheet.waitFor();
+    await sheet.getByText('工作区：指南', { exact: true }).waitFor();
+    await sheetButton('置顶会话树').waitFor();
+    await sheetButton('归档会话…').waitFor();
+    await sheetButton('归档整个工作区…').waitFor();
+    await endTouch();
+    await page.waitForTimeout(100);
+    assert.equal(await sheet.isVisible(), true, '长按松手后弹层应保持打开');
+    assert.deepEqual(await page.evaluate(() => window.preview.visits), [], '长按后抬手不应导航');
+    assert.deepEqual(await pinRoots(), []);
+    await sheetButton('置顶会话树').evaluate(target => target.dispatchEvent(new MouseEvent('click', {
+      bubbles: true, cancelable: true, detail: 1,
+    })));
+    await page.waitForTimeout(100);
+    assert.equal(await sheet.isVisible(), true, '幽灵点击不应关闭操作面板');
+    assert.deepEqual(await pinRoots(), [], '幽灵点击不应触发布置顶');
+    assert.deepEqual(await page.evaluate(() => window.preview.visits), []);
+    await shot('sidebar-mobile-longpress-sheet');
+
+    await page.getByRole('button', { name: '关闭弹层', exact: true }).tap();
+    await sheet.waitFor({ state: 'hidden' });
+    assert.deepEqual(await page.evaluate(() => window.preview.visits), [], '关闭弹层不应导航');
+
+    await startTouch(sidebarSession('使用说明'));
+    await page.waitForTimeout(700);
+    await sheet.waitFor();
+    await endTouch();
+    await page.waitForTimeout(100);
+    assert.equal(await sheet.isVisible(), true, '第二次长按松手后弹层应保持打开');
+    await sheetButton('置顶会话树').tap();
+    await sheet.waitFor({ state: 'hidden' });
+    await page.locator('[aria-label^="侧栏会话：使用说明"][aria-label*="，已置顶"]').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.preview.visits), [], '操作面板置顶不应导航');
+
+    await longPress(sidebarSession('使用说明'));
+    await sheet.waitFor();
+    await sheetButton('归档整个工作区…').tap();
+    await sheet.waitFor({ state: 'hidden' });
+    const prompt = page.getByTestId('sidebar-archive-confirm');
+    await prompt.waitFor();
+    await prompt.getByRole('button', { name: '取消', exact: true }).tap();
+    await prompt.waitFor({ state: 'hidden' });
+
+    await sidebarSession('使用说明').tap();
+    await page.waitForFunction(() => window.preview.visits.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.preview.visits),
+      [{ agentId: 'docs', serverId: 'preview' }]);
+  } finally {
+    await mobileContext.close();
+  }
+}
+
 await mkdir(join(shots, 'roles'), { recursive: true });
 await mkdir(join(shots, 'stats'), { recursive: true });
 const server = await createServer({
@@ -1473,7 +1609,9 @@ try {
   await server.listen();
   const browser = await chromium.launch({ channel: existsSync(edge) ? 'msedge' : 'chrome' });
   try {
-    await check(await browser.newPage(), server.resolvedUrls.local[0]);
+    const url = server.resolvedUrls.local[0];
+    await check(await browser.newPage(), url);
+    await checkMobileTouch(browser, url);
     assert.deepEqual(errors, []);
     console.log('检查通过', shots);
   } finally {

@@ -1,13 +1,32 @@
-import type { KeyboardEvent } from "react";
+import { useSyncExternalStore, type KeyboardEvent } from "react";
 import { Platform, type ViewProps } from "react-native";
 import type { SidebarShortcutsSettings } from "../shared/settings";
 
 type WebBlurEvent = Parameters<NonNullable<ViewProps["onBlur"]>>[0];
 
-export function alwaysShowActions() {
-  if (Platform.OS !== "web") return true;
+export function canHoverActions() {
+  if (Platform.OS !== "web") return false;
   const web = globalThis as { matchMedia?: (query: string) => { matches: boolean } };
-  return web.matchMedia?.("(hover: none)").matches ?? false;
+  return !(web.matchMedia?.("(hover: none)").matches ?? false);
+}
+
+function subscribeHoverNone(onStoreChange: () => void) {
+  if (Platform.OS !== "web") return () => {};
+  const web = globalThis as {
+    matchMedia?: (query: string) => {
+      matches: boolean;
+      addEventListener?: (type: "change", listener: () => void) => void;
+      removeEventListener?: (type: "change", listener: () => void) => void;
+    };
+  };
+  const media = web.matchMedia?.("(hover: none)");
+  if (!media?.addEventListener) return () => {};
+  media.addEventListener("change", onStoreChange);
+  return () => media.removeEventListener?.("change", onStoreChange);
+}
+
+export function useCanHoverActions() {
+  return useSyncExternalStore(subscribeHoverNone, canHoverActions);
 }
 
 export function rowFocus(setFocused: (value: boolean) => void) {

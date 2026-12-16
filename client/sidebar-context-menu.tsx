@@ -1,7 +1,8 @@
 /// <reference lib="dom" />
 import type { PluginSidebarViewProps } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { useLayoutEffect, useRef } from "react";
+import { Platform, Pressable, Text, View } from "react-native";
 
 export interface SidebarContextMenuItem {
   label: string;
@@ -19,11 +20,88 @@ export interface SidebarContextMenuProps {
   workspaceName?: string;
   items: readonly SidebarContextMenuItem[];
   onDismiss(): void;
+  sheet?: boolean;
 }
 
 const EDGE = 8;
 
-export function SidebarContextMenu({ theme, x, y, title, workspaceName, items, onDismiss }: SidebarContextMenuProps) {
+function SidebarActionSheet({ theme, title, workspaceName, items, onDismiss }: SidebarContextMenuProps) {
+  const { colors, fontSize } = theme;
+  useLayoutEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    let armed = false;
+    const arm = () => {
+      armed = true;
+      cleanup();
+    };
+    const onTouchEnd = (event: TouchEvent) => {
+      if (event.cancelable) event.preventDefault();
+    };
+    const onClick = (event: MouseEvent) => {
+      if (armed || event.detail === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    function cleanup() {
+      window.removeEventListener("pointerdown", arm, true);
+      window.removeEventListener("touchstart", arm, true);
+      window.removeEventListener("keydown", arm, true);
+      window.removeEventListener("touchend", onTouchEnd, true);
+      window.removeEventListener("click", onClick, true);
+    }
+    window.addEventListener("pointerdown", arm, true);
+    window.addEventListener("touchstart", arm, true);
+    window.addEventListener("keydown", arm, true);
+    window.addEventListener("touchend", onTouchEnd, { capture: true, passive: false });
+    window.addEventListener("click", onClick, true);
+    return cleanup;
+  }, []);
+  return (
+    <Modal title={title} open onOpenChange={(open) => { if (!open) onDismiss(); }}>
+      <Modal.Content contentContainerStyle={{ padding: 16, gap: 6 }}>
+        {workspaceName && (
+          <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: fontSize?.sm ?? 12, marginBottom: 4 }}>
+            {`工作区：${workspaceName}`}
+          </Text>
+        )}
+        {items.map((item) => {
+          const tone = item.disabled ? colors.foregroundMuted
+            : item.danger ? colors.statusDanger : colors.foreground;
+          return (
+            <Pressable
+              key={item.label}
+              accessibilityRole="button"
+              accessibilityLabel={item.label}
+              accessibilityState={{ disabled: !!item.disabled }}
+              disabled={item.disabled}
+              onPress={() => {
+                if (item.disabled) return;
+                onDismiss();
+                item.onPress?.();
+              }}
+              style={({ pressed }) => ({
+                minHeight: 44, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 8,
+                flexDirection: "row", alignItems: "center", gap: 10,
+                opacity: item.disabled ? 0.5 : 1,
+                backgroundColor: !item.disabled && pressed ? colors.surface2 : colors.surface1,
+              })}
+            >
+              <Icon name={item.icon} size={16} color={tone} />
+              <Text style={{ color: tone, fontSize: fontSize?.base ?? 14 }}>{item.label}</Text>
+            </Pressable>
+          );
+        })}
+      </Modal.Content>
+    </Modal>
+  );
+}
+
+export function SidebarContextMenu(props: SidebarContextMenuProps) {
+  if (Platform.OS !== "web" || props.sheet) return <SidebarActionSheet {...props} />;
+  return <DesktopSidebarContextMenu {...props} />;
+}
+
+function DesktopSidebarContextMenu({ theme, x, y, title, workspaceName, items, onDismiss }: SidebarContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const dismiss = useRef(onDismiss);
   const latestItems = useRef(items);

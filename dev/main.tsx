@@ -282,12 +282,14 @@ function Preview() {
   const Screen = screen?.Component;
   const Sidebar = sidebar.Component;
   const SidebarView = sidebarView.Component;
-  const compactSidebarPreview = scenario === 'sidebar-compact';
-  const showSidebar = compactSidebarPreview || ((scenario === 'sidebar' || scenario === 'hosts' || scenario === 'activity' ||
+  const forceSidebar = scenario === 'sidebar' || scenario === 'sidebar-compact';
+  const compactSidebarOnly = forceSidebar && props.layout.compact;
+  const showSidebar = forceSidebar || ((scenario === 'hosts' || scenario === 'activity' ||
     (settingsMode && route.screenId !== 'disclosure')) && !props.layout.compact);
   const sidebarWidth = scenario === 'hosts' ? 296 : 320;
   const content = <View style={{ flex: 1, flexDirection: 'row', backgroundColor: theme.colors.surface0 }}>
-    {showSidebar && <View style={{ width: sidebarWidth, borderRightWidth: 1, borderColor: theme.colors.border,
+    {showSidebar && <View style={{ width: compactSidebarOnly ? undefined : sidebarWidth, flex: compactSidebarOnly ? 1 : undefined,
+      borderRightWidth: compactSidebarOnly ? 0 : 1, borderColor: theme.colors.border,
       backgroundColor: theme.colors.surface1, padding: 8, gap: 8 }}>
       <Sidebar {...props} currentScreen={{ ...route, params: route.params ?? {} }}
         openPopover={() => { throw new Error('预览不支持弹出层'); }} />
@@ -296,10 +298,10 @@ function Preview() {
         active={{ workspace: workspaces[0]?.ref ?? null, agent: null }}
         navigation={viewNavigation} dismiss={() => {}} />
     </View>}
-    <View testID={route.screenId} style={{ flex: 1, minWidth: 0 }}>
+    {!compactSidebarOnly && <View testID={route.screenId} style={{ flex: 1, minWidth: 0 }}>
       {Settings ? <Settings {...props} /> : Screen && <Screen {...props} params={route.params ?? {}}
         navigation={scenario === 'no-navigation' ? undefined : navigation} />}
-    </View>
+    </View>}
   </View>;
   if (scenario === 'activity') return <View style={{ flex: 1 }}>
     <button data-testid="toggle-activity" onClick={toggleActivity}>切换布局设计等待状态</button>
