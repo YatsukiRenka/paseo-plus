@@ -1005,7 +1005,7 @@ async function check(page, url) {
     assert.equal(await switchValue('settings-collapse-hosts'), 'true');
     assert.equal(await switchValue('settings-collapse-projects'), 'false');
     await text('收起父会话下的子代理，点击箭头可展开。').waitFor();
-    await text('侧栏和团队看板共用默认值。手动展开或收起只影响当前视图。').waitFor();
+    await text('侧栏和看板共用默认值，分别在本机记住主机、项目和工作区的折叠状态。子代理和筛选时的手动调整不保存。').waitFor();
 
     await settingsSwitch('settings-collapse-hosts').click();
     await page.locator('[data-testid="settings-collapse-hosts"][aria-checked="false"]').waitFor();
@@ -1021,6 +1021,79 @@ async function check(page, url) {
     assert.equal(await sidebarSession('布局设计').count(), 0);
     assert.equal(await row('布局设计').count(), 0);
 
+    const revisions = () => page.evaluate(() => ['sidebar-folders', 'dashboard-folders', 'disclosure', 'sidebar-pins']
+      .map(id => window.preview.settingsSnapshot(id).revision));
+    const remount = async () => { await openSettings(); await openDashboard(); };
+    const sideHost = sidebarHost('演示主机');
+    const teamHost = dashboardHost('演示主机');
+    const sideGuide = sidebarProject('航线手册');
+    const sideStudio = sidebarProject('海图工作室');
+    const initial = await revisions();
+    assert.deepEqual(initial.slice(0, 2), ['1', '1'], '挂载、默认值、子代理与搜索不写文件夹文档');
+    await sideGuide.click();
+    await sideHost.click();
+    await studio.click();
+    await parent.click();
+    await expanded(parent, false);
+    await mainFolder.click();
+    const beforeRemount = await revisions();
+    await remount();
+    await expanded(sideHost, false);
+    await expanded(teamHost, true);
+    await expanded(studio, true);
+    await expanded(project('航线手册'), false);
+    await expanded(mainFolder, false);
+    assert.deepEqual(await revisions(), beforeRemount, '恢复文件夹时不写入');
+    await sideHost.click();
+    await expanded(sideGuide, true);
+    await expanded(sideStudio, false);
+    await sidebarSession('使用说明').waitFor();
+    await hidden('布局设计');
+    await shot('folder-restored');
+
+    const restored = await revisions();
+    assert.deepEqual(restored.slice(2), initial.slice(2), '文件夹不改默认值或置顶');
+    assert.deepEqual(await page.evaluate(() => window.preview.settingsSnapshot('dashboard-folders').values.collapsed),
+      { 'p:preview:atlas': false, 'w:preview:main': true });
+    await search.fill('布局设计');
+    await row('布局设计').waitFor();
+    await expanded(mainFolder, true);
+    await studio.click();
+    await expanded(studio, false);
+    await search.fill('');
+    await expanded(studio, true);
+    await expanded(mainFolder, false);
+    await chip('运行中', 2).click();
+    await row('布局设计').waitFor();
+    await teamHost.click();
+    await expanded(teamHost, false);
+    await chip('全部', 8).click();
+    await expanded(teamHost, true);
+    await expanded(mainFolder, false);
+    assert.deepEqual(await revisions(), restored, '搜索与状态筛选内的折叠只在当前筛选生效');
+    await page.evaluate(() => window.preview.appendSession());
+    await chip('全部', 9).waitFor();
+    await expanded(mainFolder, false);
+    await hidden('图例绘制');
+    assert.deepEqual(await revisions(), restored, '刷新会话不写入');
+    await mainFolder.click();
+    await row('图例绘制').waitFor();
+    await expanded(parent, true);
+    await teamHost.click();
+    await remount();
+    await expanded(teamHost, false);
+    await expanded(sideHost, true);
+    await teamHost.click();
+    await expanded(mainFolder, true);
+    await openSettings();
+    await settingsSwitch('settings-collapse-projects').click();
+    await page.locator('[data-testid="settings-collapse-projects"][aria-checked="false"]').waitFor();
+    await openDashboard();
+    await expanded(studio, true);
+    await expanded(sideGuide, true);
+    await expanded(sideStudio, true);
+    await expanded(project('航线手册'), true);
+
     await page.goto(`${url}?theme=light&case=settings-save-error`);
     await page.getByTestId('disclosure-settings').waitFor();
     assert.equal(await switchValue('settings-collapse-hosts'), 'false');
@@ -1029,6 +1102,15 @@ async function check(page, url) {
     assert.equal(await switchValue('settings-collapse-hosts'), 'false', '保存失败不改变开关');
     assert.equal(await switchValue('settings-collapse-subagents'), 'true');
     await page.getByRole('button', { name: '重新读取', exact: true }).waitFor();
+    await openDashboard();
+    await sideHost.click();
+    await teamHost.click();
+    const folderFailure = '文件夹折叠设置失败：无法保存折叠设置，请检查主机连接。';
+    await dashboard.getByText(folderFailure).waitFor();
+    assert.equal(await page.getByText(folderFailure).count(), 2);
+    await expanded(sideHost, true);
+    await expanded(teamHost, true);
+    assert.deepEqual((await revisions()).slice(0, 2), ['1', '1']);
 
     await page.goto(`${url}?theme=light&case=settings-loading`);
     await text('正在读取设置…').waitFor();

@@ -18,6 +18,15 @@ export type DisclosureSettings = z.infer<typeof disclosureSettings.schema>;
 
 export const savedDisclosureSettings: DisclosureSettings = disclosureSettings.schema.parse({});
 
+const folderSchema = z.object({
+  collapsed: z.record(z.string().regex(/^[hpw]:.+/), z.boolean()).default({}),
+});
+
+export const folderSettings = {
+  sidebar: defineSettings({ id: "sidebar-folders", scope: "device", version: 1, schema: folderSchema }),
+  dashboard: defineSettings({ id: "dashboard-folders", scope: "device", version: 1, schema: folderSchema }),
+};
+
 export function disclosureDefaults(values?: DisclosureSettings | null): DisclosureDefaults {
   const source = values ?? savedDisclosureSettings;
   return {

@@ -1,12 +1,11 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { useHosts, useSettings } from "@getpaseo/plugin/client";
+import { useHosts } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { subtreeActivity } from "../shared/activity";
 import type { DisclosureDefaults } from "../shared/disclosure";
 import { projectReadings } from "../shared/project-usage";
-import { disclosureDefaults, disclosureSettings } from "../shared/settings";
 import { selectedAgent } from "../shared/tree";
 import type { TeamFilter, TreeNode } from "../shared/types";
 import { toReadings } from "../shared/usage";
@@ -17,7 +16,7 @@ import { agentStatus, chips, defaultFilter, hostStatusLabel, labels, markStatus,
 import { StatusGlyph } from "./status-glyph";
 import { teamRows } from "./team-rows";
 import { formatUsage } from "./usage-format";
-import { useDisclosure } from "./use-disclosure";
+import { useDisclosure, useFolderDisclosure } from "./use-disclosure";
 import { useTeamData } from "./use-team-data";
 import { useUsage } from "./use-usage";
 
@@ -263,10 +262,7 @@ export function DashboardScreen(screen: PluginScreenProps) {
   }, [configured, host.id, host.label]);
   const data = useTeamData(hosts, host.id, filter);
   const { counts, agents, probes, loading } = data;
-  const settings = useSettings(disclosureSettings);
-  const values = settings.status === "ready" ? settings.values : null;
-  const defaults = useMemo(() => disclosureDefaults(values), [values]);
-  const normal = useDisclosure(defaults, host.id);
+  const normal = useFolderDisclosure("dashboard", host.id);
   const filtered = useDisclosure(filterDefaults, `${host.id}\0${filter.query}\0${filter.status}`);
   const filtering = filter.query.trim() !== "" || filter.status !== "all";
   const visible = filtering ? filtered : normal;
@@ -307,7 +303,7 @@ export function DashboardScreen(screen: PluginScreenProps) {
     </Button>
   );
   function team(): ReactNode {
-    if (loading) return <Text style={body}>正在加载…</Text>;
+    if (loading || normal.loading) return <Text style={body}>正在加载…</Text>;
     if (!agents.length) return <Text style={body}>所有主机暂无智能体。新建会话后会自动出现。</Text>;
     if (!counts[filter.status]) return (
       <View style={{ alignItems: "center", paddingVertical: 24, gap: 8 }}>
@@ -323,6 +319,9 @@ export function DashboardScreen(screen: PluginScreenProps) {
     <View onLayout={event => setNarrow(event.nativeEvent.layout.width < 880)}
       style={{ flex: 1, padding: compact ? 12 : 24, backgroundColor: colors.surface0, gap: 12 }}>
       {probes}
+      {normal.error && <Text accessibilityRole="alert" style={[body, { color: colors.statusDanger }]}>
+        文件夹折叠设置失败：{normal.error}
+      </Text>}
       <View style={[row, { minHeight: 48 }]}>
         <Text accessibilityRole="header" style={{ flex: 1, color: colors.foreground, fontSize: fontSize?.lg ?? 16, fontWeight: "600" }}>团队看板</Text>
         {!compact && search}

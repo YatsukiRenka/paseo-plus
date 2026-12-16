@@ -1,11 +1,10 @@
-import { useHosts, useSettings, type PluginSidebarViewProps } from "@getpaseo/plugin/client";
+import { useHosts, type PluginSidebarViewProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
   agentDisclosureKey, hostDisclosureKey, projectDisclosureKey, workspaceDisclosureKey,
 } from "../shared/disclosure";
-import { disclosureDefaults, disclosureSettings } from "../shared/settings";
 import { sessionKey } from "../shared/pins";
 import {
   sidebarHosts, workspaceKey, type HostSummary, type SidebarProject, type SidebarRow,
@@ -13,7 +12,7 @@ import {
 import { Button } from "./agent-detail";
 import { agentStatus, hostStatusLabel, markStatus, workspaceStatus } from "./status";
 import { StatusGlyph, type StatusValue } from "./status-glyph";
-import { useDisclosure } from "./use-disclosure";
+import { useFolderDisclosure } from "./use-disclosure";
 import { useHostSnapshots } from "./use-host-snapshots";
 import { useArchive, usePins } from "./use-sidebar-actions";
 import { alwaysShowActions, rowFocus, titleKeys } from "./web";
@@ -325,15 +324,13 @@ export function SidebarView(props: PluginSidebarViewProps) {
   const hosts = useMemo<HostSummary[]>(() => configured.map(host => ({
     serverId: host.serverId, label: host.label, status: host.status,
   })), [configured]);
-  const { agents, workspaces, probes, loading } = useHostSnapshots(hosts);
+  const { agents, workspaces, probes, loading: hostsLoading } = useHostSnapshots(hosts);
   const pins = usePins();
   const archive = useArchive(hosts, agents);
   const always = alwaysShowActions(props.layout.compact);
   const groups = useMemo(() => sidebarHosts(hosts, workspaces, agents, pins.pins), [hosts, workspaces, agents, pins.pins]);
-  const settings = useSettings(disclosureSettings);
-  const values = settings.status === "ready" ? settings.values : null;
-  const defaults = useMemo(() => disclosureDefaults(values), [values]);
-  const { collapsed, toggle } = useDisclosure(defaults);
+  const { collapsed, toggle, error, loading: foldersLoading } = useFolderDisclosure("sidebar");
+  const loading = hostsLoading || foldersLoading;
   const body = { color: colors.foreground, fontSize: fontSize?.base ?? 14 };
   const meta = { color: colors.foregroundMuted, fontSize: fontSize?.sm ?? 12 };
   return (
@@ -376,6 +373,9 @@ export function SidebarView(props: PluginSidebarViewProps) {
         })}
         {!loading && !groups.length && <Text style={[meta, { padding: 12 }]}>暂无已连接主机。</Text>}
       </ScrollView>
+      {error && <Text accessibilityRole="alert" style={[meta, { padding: 8, color: colors.statusDanger }]}>
+        文件夹折叠设置失败：{error}
+      </Text>}
       {pins.error && <Text accessibilityRole="alert" style={[meta, { padding: 8, color: colors.statusDanger }]}>
         置顶设置失败：{pins.error}
       </Text>}

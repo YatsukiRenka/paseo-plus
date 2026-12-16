@@ -106,7 +106,7 @@ export function DisclosureSettingsScreen({ theme }: PluginSurfaceProps) {
         </View>
       ) : (
         <View style={{ paddingHorizontal: 12, paddingTop: 8 }}>
-          <Notice theme={theme}>侧栏和团队看板共用默认值。手动展开或收起只影响当前视图。</Notice>
+          <Notice theme={theme}>侧栏和看板共用默认值，分别在本机记住主机、项目和工作区的折叠状态。子代理和筛选时的手动调整不保存。</Notice>
         </View>
       )}
     </SettingsSection>

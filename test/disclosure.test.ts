@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createFolderSaves } from "../client/folder-saves.ts";
 import {
   agentDisclosureKey, clearChangedDefaults, isDisclosureCollapsed, projectDisclosureKey,
   toggleDisclosureOverride, workspaceDisclosureKey, type DisclosureDefaults,
 } from "../shared/disclosure.ts";
-import { disclosureDefaults, disclosureSettings } from "../shared/settings.ts";
+import { disclosureDefaults, disclosureSettings, folderSettings } from "../shared/settings.ts";
 
 const defaults: DisclosureDefaults = { hosts: false, projects: false, subagents: true };
 
@@ -77,4 +78,78 @@ test("修改某项默认值只清除该层级的覆盖，其他层级与工作�
 test("默认值没有变化时保持同一覆盖集，避免无意义的状态写入", () => {
   const overrides = new Set([agentDisclosureKey("h1", "a")]);
   assert.equal(clearChangedDefaults(overrides, defaults, { ...defaults }), overrides);
+});
+
+test("侧栏和看板各自使用设备文档，只接受主机、项目和工作区的布尔状态", () => {
+  const { sidebar, dashboard } = folderSettings;
+  assert.equal(new Set([sidebar.id, dashboard.id, disclosureSettings.id, "sidebar-pins"]).size, 4);
+  for (const { scope, schema } of [sidebar, dashboard]) {
+    assert.equal(scope, "device");
+    assert.deepEqual(schema.parse({}), { collapsed: {} });
+    for (const collapsed of [{ "a:h:a": true }, { "h:": true }, { "w:h:w": "false" }, { p: false }]) {
+      assert.throws(() => schema.parse({ collapsed }));
+    }
+  }
+});
+
+test("跨主机同名项目和工作区独立保存，重新加载后修改默认值不反转已保存状态", async () => {
+  const queue = createFolderSaves();
+  const project = projectDisclosureKey("h1", "same");
+  const other = projectDisclosureKey("h2", "same");
+  const workspace = workspaceDisclosureKey("h1", "same");
+  const before = { ...defaults, projects: true };
+  queue.toggle(project, true);
+  queue.toggle(workspace, false);
+  queue.toggle("h:h1", false);
+  const previous = { [other]: false };
+  let saved = folderSettings.dashboard.schema.parse({});
+  await queue.flush(previous, before, "r1", async (values, revision) => {
+    assert.equal(revision, "r1");
+    saved = folderSettings.dashboard.schema.parse(JSON.parse(JSON.stringify(values)));
+    return true;
+  });
+  assert.deepEqual(saved.collapsed, { [project]: false, [other]: false, [workspace]: true, "h:h1": true });
+  assert.deepEqual(previous, { [other]: false });
+  const next = createFolderSaves();
+  await next.flush(saved.collapsed, defaults, "r2", async () => assert.fail("加载时不应写入"));
+  next.toggle(workspace, saved.collapsed[workspace]);
+  await next.flush(saved.collapsed, defaults, "r2", async values => {
+    assert.deepEqual(values.collapsed, { [project]: false, [other]: false, "h:h1": true });
+    return true;
+  });
+});
+
+test("保存期间的连点合并到下一修订，已确认的键不会覆盖后续操作", async () => {
+  const queue = createFolderSaves();
+  const key = "h:h1";
+  const workspace = "w:h1:w";
+  queue.toggle(key, false);
+  let finish!: (ok: boolean) => void;
+  const first = queue.flush({}, defaults, "r1", async ({ collapsed }, revision) => {
+    assert.equal(revision, "r1");
+    assert.deepEqual(collapsed, { [key]: true });
+    return new Promise<boolean>(resolve => { finish = resolve; });
+  });
+  queue.toggle(key, false);
+  queue.toggle(workspace, false);
+  queue.toggle(workspace, false);
+  queue.toggle(workspace, false);
+  await queue.flush({}, defaults, "r1", async () => assert.fail("不可并行写入"));
+  finish(true);
+  await first;
+  assert.deepEqual(queue.getSnapshot(), { [key]: false, [workspace]: true });
+  await queue.flush({ [key]: true }, defaults, "r2", async ({ collapsed }, revision) => {
+    assert.equal(revision, "r2");
+    assert.deepEqual(collapsed, { [workspace]: true });
+    return true;
+  });
+  assert.deepEqual(queue.getSnapshot(), {});
+});
+
+test("保存失败回退到已加载的状态，刷新时不自动重试", async () => {
+  const queue = createFolderSaves();
+  queue.toggle("h:h1", false);
+  await queue.flush({}, defaults, "r1", async () => false);
+  assert.deepEqual(queue.getSnapshot(), {});
+  await queue.flush({}, defaults, "r1", async () => assert.fail("刷新时不应写入"));
 });

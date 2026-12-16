@@ -23,7 +23,7 @@ export function agentDisclosureKey(hostId: string | undefined, agentId: string) 
   return "a:" + scope(hostId) + agentId;
 }
 
-function defaultCollapsed(key: string, defaults: DisclosureDefaults) {
+export function defaultCollapsed(key: string, defaults: DisclosureDefaults) {
   switch (key.charAt(0)) {
     case "h": return defaults.hosts;
     case "p": return defaults.projects;
