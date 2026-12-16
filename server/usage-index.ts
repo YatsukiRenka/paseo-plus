@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { UsageResult, UsageStats } from "../shared/usage.ts";
 import type { Session } from "./usage-files.ts";
+import { isOpenCodeSessionId, readOpenCode } from "./usage-opencode.ts";
 
 type Agent = {
   id: string;
@@ -10,7 +11,7 @@ type Agent = {
 };
 type Page = { entries: { agent: Agent }[]; pageInfo: { nextCursor: string | null } };
 type List = (cursor?: string) => Promise<Page>;
-type Target = Session | { provider: "antigravity"; id: string };
+type Target = Session | { provider: "antigravity"; id: string } | { provider: "opencode"; id: string };
 type Stats = Promise<UsageStats | null>;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -38,6 +39,11 @@ function sessionId(raw: string) {
 }
 
 function identify({ provider: name, persistence, cwd }: Agent): Target | undefined {
+  if (name === "opencode" && persistence?.provider === name) {
+    const { sessionId: id, nativeHandle } = persistence;
+    if (!isOpenCodeSessionId(id) || (nativeHandle !== undefined && nativeHandle !== id)) return;
+    return { provider: name, id };
+  }
   const provider = providerOf(name);
   if (!provider || !persistence || providerOf(persistence.provider) !== provider) return;
   const id = sessionId(persistence.sessionId);
@@ -73,7 +79,11 @@ function directory() {
   };
 }
 
-export function createUsageIndex(files: (target: Session) => Stats, antigravity: (id: string) => Stats) {
+export function createUsageIndex(
+  files: (target: Session) => Stats,
+  antigravity: (id: string) => Stats,
+  opencode: (id: string) => Stats = readOpenCode,
+) {
   let lookup = directory();
   let expires = 0;
   const pending = new Map<string, Stats>();
@@ -84,7 +94,9 @@ export function createUsageIndex(files: (target: Session) => Stats, antigravity:
     if (active < 4) active++;
     else await new Promise<void>(resolve => waiting.push(resolve));
     try {
-      return await (target.provider === "antigravity" ? antigravity(target.id) : files(target));
+      if (target.provider === "opencode") return await opencode(target.id);
+      if (target.provider === "antigravity") return await antigravity(target.id);
+      return await files(target);
     } finally {
       const resume = waiting.shift();
       if (resume) resume();

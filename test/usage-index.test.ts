@@ -78,6 +78,34 @@ test("Antigravity 别名和两种 plugin 字段共享会话，合并并发读取
   assert.match(a[0].sessionKey!, /^[a-f0-9]{64}$/);
 });
 
+test("OpenCode 只接受同名来源的直接会话 ID，保留大小写并合并并发读取", async () => {
+  const id = "ses_0123456789AbCdEf0123456789";
+  const other = id.toLowerCase();
+  const mismatch = record("opencode", id);
+  mismatch.agent.persistence.provider = "codex";
+  const entries = [
+    record("opencode", id, id), record("opencode", id), record("opencode", other), mismatch,
+    record("opencode", id, other), record("opencode", "../" + id), record("opencode", id + "/db"),
+    record("opencode", randomUUID()), record("opencode", plugin({ sessionId: id })),
+    record("opencode", id.slice(1)), record("opencode", id + "0"), record("opencode", id.slice(0, -1)),
+    record("opencode", id, "../" + id), record("codex", id), record("OpenCode", id),
+  ];
+  const reads: string[] = [];
+  const usage = createUsageIndex(async () => assert.fail(), async () => assert.fail(), async session => {
+    reads.push(session);
+    return stats;
+  });
+  const ids = entries.map(e => e.agent.id);
+  const run = () => usage(ids, async () => page(entries));
+  const [a, b] = await Promise.all([run(), run()]);
+  assert.deepEqual(a, b);
+  assert.deepEqual(reads, [id, other]);
+  assert.match(a[0].sessionKey!, /^[a-f0-9]{64}$/);
+  assert.equal(a[0].sessionKey, a[1].sessionKey);
+  assert.notEqual(a[0].sessionKey, a[2].sessionKey);
+  assert.deepEqual(a.slice(3), ids.slice(3).map(agentId => ({ agentId, sessionKey: null, stats: null })));
+});
+
 test("非法 ID、未知来源、伪造 provider、错误版本及冲突字段均不读磁盘", async () => {
   const id = randomUUID();
   const mismatch = record("codex", id);
