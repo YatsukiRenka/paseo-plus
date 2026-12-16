@@ -1,6 +1,6 @@
 {
-  "id": "paseo-team-dashboard",
-  "name": "团队看板",
+  "id": "paseo-plus",
+  "name": "Paseo Plus",
   "requirements": {
     "paseo": ">=0.21.3"
   }

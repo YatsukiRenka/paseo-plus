@@ -1,0 +1,312 @@
+import { useHosts, useSettings, type PluginSidebarViewProps } from "@getpaseo/plugin/client";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { useMemo, useState, type ReactNode } from "react";
+import { Pressable, Text, View } from "react-native";
+import {
+  agentDisclosureKey, hostDisclosureKey, projectDisclosureKey, workspaceDisclosureKey,
+} from "../shared/disclosure";
+import { disclosureDefaults, disclosureSettings } from "../shared/settings";
+import {
+  sidebarHosts, workspaceKey, type HostSummary, type SidebarProject, type SidebarRow,
+} from "../shared/visibility";
+import { Button } from "./agent-detail";
+import { agentStatus, hostStatusLabel, workspaceStatus } from "./status";
+import { useDisclosure } from "./use-disclosure";
+import { useHostSnapshots } from "./use-host-snapshots";
+
+const rowStyle = { flexDirection: "row", alignItems: "center" } as const;
+type Theme = PluginSidebarViewProps["theme"];
+type Colors = Theme["colors"];
+
+const INDENT = 16;
+const BASE_LEFT = 8;
+const ROW_HEIGHT = 32;
+const ROW_GAP = 8;
+
+function Chevron({ theme, expanded, size = 14 }: { theme: Theme; expanded: boolean; size?: number }) {
+  return <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={size} color={theme.colors.foregroundMuted} />;
+}
+
+/** Tree guides: one vertical line per ancestor that continues, then this row's elbow. */
+function Connectors({ depth, guides, last, colors }: {
+  depth: number; guides: readonly boolean[]; last: boolean; colors: Colors;
+}) {
+  const x = (level: number) => BASE_LEFT + level * INDENT - 7;
+  // The project joins its roots through the same elbow, one shade softer than nested rows.
+  const opacity = depth === 0 ? 0.45 : 0.7;
+  return (
+    <>
+      {guides.map((continues, level) => continues && (
+        <View key={level} pointerEvents="none" style={{
+          position: "absolute", left: x(level), top: 0, bottom: 0, width: 1,
+          backgroundColor: colors.border, opacity: 0.7,
+        }} />
+      ))}
+      <View pointerEvents="none" style={{
+        position: "absolute", left: x(depth), top: 0, width: 1,
+        backgroundColor: colors.border, opacity,
+        ...(last ? { height: "50%" } : { bottom: 0 }),
+      }} />
+      <View pointerEvents="none" style={{
+        position: "absolute", left: x(depth), top: "50%", width: 6, height: 1,
+        backgroundColor: colors.border, opacity,
+      }} />
+    </>
+  );
+}
+
+/** A row frame: hover and selection tint the whole line, while only its parts stay buttons. */
+function RowFrame({ theme, active, children }: { theme: Theme; active: boolean; children: ReactNode }) {
+  const [hovered, setHovered] = useState(false);
+  const { colors } = theme;
+  return (
+    <View
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+      style={{
+        ...rowStyle, minHeight: ROW_HEIGHT, marginBottom: 4, paddingRight: 4, borderRadius: 6, gap: ROW_GAP,
+        backgroundColor: active ? colors.surface2 : hovered ? colors.surface1 : "transparent",
+      }}
+    >
+      {children}
+    </View>
+  );
+}
+
+/** The clickable part of a row: focus and press land here without nesting another button. */
+function RowButton({ theme, active, label, onPress, paddingLeft, children }: {
+  theme: Theme; active: boolean; label: string; onPress(): void; paddingLeft: number; children: ReactNode;
+}) {
+  const [focused, setFocused] = useState(false);
+  const { colors } = theme;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: active }}
+      aria-selected={active}
+      onPress={onPress}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      style={{
+        ...rowStyle, flex: 1, minWidth: 0, minHeight: ROW_HEIGHT, paddingLeft, paddingRight: 6,
+        borderRadius: 6, gap: ROW_GAP,
+        outlineWidth: focused ? 2 : 0, outlineColor: colors.accent, outlineStyle: "solid", outlineOffset: -2,
+      }}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+function StatusDot({ color, hollow }: { color: string; hollow?: boolean }) {
+  return <View style={{
+    width: 6, height: 6, borderRadius: 3, flexShrink: 0,
+    backgroundColor: hollow ? "transparent" : color,
+    borderWidth: hollow ? 1 : 0, borderColor: color,
+  }} />;
+}
+
+/** The one fold on a row: how many sessions sit under it, and whether they are open. */
+function CountCapsule({ theme, label, count, open, onPress }: {
+  theme: Theme; label: string; count: number; open: boolean; onPress(): void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const { colors, fontSize } = theme;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ expanded: open }}
+      aria-expanded={open}
+      onPress={event => { event.stopPropagation(); onPress(); }}
+      onHoverIn={() => setHovered(true)}
+      onHoverOut={() => setHovered(false)}
+      style={{
+        ...rowStyle, height: 18, paddingLeft: 6, paddingRight: 3, borderRadius: 9, gap: 2, flexShrink: 0,
+        backgroundColor: hovered ? colors.surface2 : colors.surface1,
+      }}
+    >
+      <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.sm ?? 11 }}>{count}</Text>
+      <Icon name={open ? "ChevronDown" : "ChevronRight"} size={10} color={colors.foregroundMuted} />
+    </Pressable>
+  );
+}
+
+function ProjectHeader({ theme, project, expanded, onToggle, onNew }: {
+  theme: Theme; project: SidebarProject; expanded: boolean; onToggle(): void; onNew?(): void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const { colors, fontSize } = theme;
+  return (
+    <View style={{ ...rowStyle, minHeight: ROW_HEIGHT, borderRadius: 6, marginTop: 4, marginBottom: 2,
+      backgroundColor: hovered ? colors.surface1 : "transparent" }}
+      onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${project.label}，${project.workspaces} 个工作区，${expanded ? "已展开" : "已折叠"}`}
+        accessibilityState={{ expanded }}
+        aria-expanded={expanded}
+        onPress={onToggle}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        style={{ ...rowStyle, flex: 1, minWidth: 0, minHeight: ROW_HEIGHT, paddingLeft: 4, paddingRight: 4, gap: ROW_GAP,
+          outlineWidth: focused ? 2 : 0, outlineColor: colors.accent, outlineStyle: "solid", outlineOffset: -2 }}
+      >
+        <Chevron theme={theme} expanded={expanded} />
+        <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: colors.foregroundMuted,
+          fontSize: fontSize?.sm ?? 12, fontWeight: "600" }}>{project.label}</Text>
+      </Pressable>
+      {onNew && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`在${project.label}中新建工作区`}
+          hitSlop={4}
+          onPress={onNew}
+          style={{ width: 22, height: 22, borderRadius: 5, alignItems: "center", justifyContent: "center",
+            marginRight: 2 }}
+        >
+          <Icon name="Plus" size={13} color={colors.foregroundMuted} />
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+type FlatRow = { row: SidebarRow; depth: number; guides: boolean[]; last: boolean };
+
+function flatten(rows: readonly SidebarRow[], depth: number, guides: boolean[], collapsed: (key: string) => boolean,
+  out: FlatRow[]) {
+  rows.forEach((row, index) => {
+    const last = index === rows.length - 1;
+    out.push({ row, depth, guides, last });
+    const key = row.kind === "agent" ? agentDisclosureKey(row.agent.hostId, row.agent.id)
+      : workspaceDisclosureKey(row.ws.hostId, row.ws.id);
+    if (row.kind === "agent" && row.children.length && !collapsed(key)) {
+      flatten(row.children, depth + 1, [...guides, !last], collapsed, out);
+    }
+  });
+}
+
+function SessionTree({ theme, project, collapsed, toggle, navigation, active, dismiss }: {
+  theme: Theme; project: SidebarProject; collapsed: (key: string) => boolean;
+  toggle(key: string): void; navigation: PluginSidebarViewProps["navigation"];
+  active: PluginSidebarViewProps["active"]; dismiss(): void;
+}) {
+  const { colors, fontSize } = theme;
+  const flat: FlatRow[] = [];
+  flatten(project.rows, 0, [], collapsed, flat);
+  return (
+    <>
+      {flat.map(({ row, depth, guides, last }) => {
+        const paddingLeft = BASE_LEFT + depth * INDENT;
+        if (row.kind === "workspace") {
+          const { ws } = row;
+          const name = ws.title || ws.name;
+          const status = workspaceStatus(ws, colors);
+          const selected = !!active.workspace &&
+            workspaceKey(active.workspace.hostId, active.workspace.id) === workspaceKey(ws.hostId, ws.id);
+          return (
+            <RowFrame key={"w:" + workspaceKey(ws.hostId, ws.id)} theme={theme} active={selected}>
+              <RowButton theme={theme} active={selected}
+                label={`侧栏工作区：${name}，${status.text}`}
+                onPress={() => { navigation.openWorkspace(ws.ref); dismiss(); }}
+                paddingLeft={paddingLeft}>
+                <Connectors depth={depth} guides={guides} last={last} colors={colors} />
+                <Icon name="Folder" size={14} color={colors.foregroundMuted} />
+                <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: colors.foregroundMuted,
+                  fontSize: fontSize?.base ?? 13, fontWeight: selected ? "600" : undefined }}>{name}</Text>
+                <StatusDot color={status.color} />
+              </RowButton>
+            </RowFrame>
+          );
+        }
+        const { agent } = row;
+        const name = agent.title || agent.id;
+        const status = agentStatus(agent, colors);
+        const selected = !!active.agent && active.agent.id === agent.id && active.agent.hostId === agent.hostId;
+        const key = agentDisclosureKey(agent.hostId, agent.id);
+        const open = !collapsed(key);
+        return (
+          <RowFrame key={key} theme={theme} active={selected}>
+            <RowButton theme={theme} active={selected}
+              label={`侧栏会话：${name}，${status.text}${row.count ? `，${row.count} 个子会话` : ""}`}
+              onPress={() => { navigation.openAgent(agent.ref); dismiss(); }}
+              paddingLeft={paddingLeft}>
+              <Connectors depth={depth} guides={guides} last={last} colors={colors} />
+              <Icon name="Bot" size={14} color={selected ? colors.accent : colors.foregroundMuted} />
+              <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: colors.foreground,
+                fontSize: fontSize?.base ?? 13, fontWeight: selected ? "600" : undefined,
+                opacity: agent.status === "closed" ? 0.6 : 1 }}>{name}</Text>
+              <StatusDot color={status.color} hollow={agent.status === "closed"} />
+            </RowButton>
+            {row.count > 0 && (
+              <CountCapsule theme={theme} label={`${name}的${row.count}个子会话，${open ? "已展开" : "已折叠"}`}
+                count={row.count} open={open} onPress={() => toggle(key)} />
+            )}
+          </RowFrame>
+        );
+      })}
+    </>
+  );
+}
+
+export function SidebarView(props: PluginSidebarViewProps) {
+  const { theme, active, navigation, dismiss } = props;
+  const { colors, fontSize } = theme;
+  const configured = useHosts();
+  const hosts = useMemo<HostSummary[]>(() => configured.map(host => ({
+    serverId: host.serverId, label: host.label, status: host.status,
+  })), [configured]);
+  const hostIds = useMemo(() => hosts.map(host => host.serverId), [hosts]);
+  const { agents, workspaces, probes, loading } = useHostSnapshots(hostIds);
+  const groups = useMemo(() => sidebarHosts(hosts, workspaces, agents), [hosts, workspaces, agents]);
+  const settings = useSettings(disclosureSettings);
+  const values = settings.status === "ready" ? settings.values : null;
+  const defaults = useMemo(() => disclosureDefaults(values), [values]);
+  const { collapsed, toggle } = useDisclosure(defaults);
+  const body = { color: colors.foreground, fontSize: fontSize?.base ?? 14 };
+  const meta = { color: colors.foregroundMuted, fontSize: fontSize?.sm ?? 12 };
+  return (
+    <View style={{ flex: 1, minHeight: 0, backgroundColor: colors.surface0 }}>
+      {probes}
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 4, gap: 2 }}>
+        {loading && <Text style={[meta, { padding: 12 }]}>正在加载…</Text>}
+        {!loading && groups.map(host => {
+          const hKey = hostDisclosureKey(host.id);
+          const expanded = !collapsed(hKey);
+          return (
+            <View key={hKey} style={{ marginBottom: 6 }}>
+              <Button theme={theme} accessibilityLabel={`${host.label}，${host.workspaces} 个工作区，${expanded ? "已展开" : "已折叠"}`}
+                accessibilityState={{ expanded }} aria-expanded={expanded} onPress={() => toggle(hKey)}
+                style={[rowStyle, { minHeight: 32, paddingHorizontal: 8, gap: 8, backgroundColor: colors.surface1, borderRadius: 6 }]}>
+                <Chevron theme={theme} expanded={expanded} />
+                <Icon name="Server" size={14} color={colors.foregroundMuted} />
+                <Text numberOfLines={1} style={[body, { flex: 1, minWidth: 0, fontWeight: "600" }]}>{host.label}</Text>
+                {!!hostStatusLabel(host.status) && <Text style={[meta, { flexShrink: 0 }]}>{hostStatusLabel(host.status)}</Text>}
+                <Text style={[meta, { flexShrink: 0 }]}>{host.workspaces}</Text>
+              </Button>
+              {expanded && host.projects.map(project => {
+                const pKey = projectDisclosureKey(host.id, project.id);
+                const open = !collapsed(pKey);
+                return (
+                  <View key={pKey} style={{ paddingLeft: 6 }}>
+                    <ProjectHeader theme={theme} project={project} expanded={open}
+                      onToggle={() => toggle(pKey)}
+                      onNew={project.project ? () => navigation.openProject(project.project!) : undefined} />
+                    {open && (
+                      <SessionTree theme={theme} project={project} collapsed={collapsed} toggle={toggle}
+                        navigation={navigation} active={active} dismiss={dismiss} />
+                    )}
+                  </View>
+                );
+              })}
+            </View>
+          );
+        })}
+        {!loading && !groups.length && <Text style={[meta, { padding: 12 }]}>暂无已连接主机。</Text>}
+      </ScrollView>
+    </View>
+  );
+}

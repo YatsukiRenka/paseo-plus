@@ -1,25 +1,29 @@
 import type { PluginProjectSnapshot } from "@getpaseo/plugin";
 import { makeSearch, profileName, statusKey } from "./filter.ts";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, TeamFilter, TreeNode } from "./types.ts";
+import { hiddenWorkspaceKeys, isHiddenWorkspace, type HostSummary } from "./visibility.ts";
 
 type AgentNode = Extract<TreeNode, { kind: "agent" }>;
 type WorkspaceNode = Extract<TreeNode, { kind: "workspace" }>;
 type ProjectNode = Extract<TreeNode, { kind: "project" }>;
+type HostNode = Extract<TreeNode, { kind: "host" }>;
 
 export function selectedAgent(
   visible: readonly AgentNode[],
   agents: readonly PluginAgentSnapshot[],
-  selected: { id: string; linkedFrom?: TeamFilter } | undefined,
+  selected: { id: string; hostId?: string; linkedFrom?: TeamFilter } | undefined,
   filter: TeamFilter,
 ) {
-  const row = visible.find(node => node.agent.id === selected?.id);
+  const inHost = (agent: PluginAgentSnapshot) => selected?.hostId === undefined || agent.hostId === selected.hostId;
+  const row = visible.find(node => node.agent.id === selected?.id && inHost(node.agent));
   if (row) return row.agent;
   // A parent opened from details can be outside the filtered project tree.
   if (selected?.linkedFrom === filter) {
-    const parent = agents.find(agent => agent.id === selected.id);
+    const parent = agents.find(agent => agent.id === selected.id && inHost(agent));
     if (parent) return parent;
   }
-  return visible.find(node => !node.contextOnly)?.agent;
+  return visible.find(node => !node.contextOnly && inHost(node.agent))?.agent
+    ?? visible.find(node => !node.contextOnly)?.agent;
 }
 
 function agentRoots(
@@ -28,6 +32,7 @@ function agentRoots(
   filter: TeamFilter,
   label: typeof profileName,
   matches: ReturnType<typeof makeSearch>,
+  hidden: ReadonlySet<string>,
 ) {
   const byId = new Map(agents.map(agent => [agent.id, agent]));
   const projectId = (agent: PluginAgentSnapshot) => workspaces.get(agent.workspaceId)?.projectId;
@@ -41,7 +46,12 @@ function agentRoots(
     if (existing) return existing;
     visiting.add(agent.id);
     const parent = agent.parentAgentId && byId.get(agent.parentAgentId);
-    const ancestor = parent && projectId(parent) === projectId(agent) ? attach(parent) : undefined;
+    const ws = workspaces.get(agent.workspaceId);
+    // Hidden folders follow their parent across project boundaries; ordinary folders
+    // keep the existing project-scoped nesting.
+    const crossProject = !!ws && isHiddenWorkspace(hidden, ws)
+      && !!(ws.parentAgent || ws.background);
+    const ancestor = parent && (crossProject || projectId(parent) === projectId(agent)) ? attach(parent) : undefined;
     visiting.delete(agent.id);
     if (agent.background && !filter.showBackground) return ancestor;
 
@@ -72,11 +82,12 @@ export function buildTeamTree(
   const byId = new Map(workspaces.map(ws => [ws.id, ws]));
   const nodes = new Map<string, WorkspaceNode>();
   const visiting = new Set<string>();
+  const hidden = hiddenWorkspaceKeys(workspaces, agents);
 
-  function project(id: string, label: string): ProjectNode {
+  function project(hostId: string | undefined, id: string, label: string): ProjectNode {
     const existing = projects.get(id);
     if (existing) return existing;
-    const node: ProjectNode = { kind: "project", id, label, children: [] };
+    const node: ProjectNode = { kind: "project", id, hostId, label, children: [] };
     projects.set(id, node);
     return node;
   }
@@ -91,21 +102,21 @@ export function buildTeamTree(
     visiting.delete(ws.id);
     const container = ancestor && ancestor.depth < 3
       ? ancestor
-      : project(ws.projectId, ws.projectDisplayName);
+      : project(ws.hostId, ws.projectId, ws.projectDisplayName);
     const depth = container.kind === "project" ? 0 : container.depth + 1;
-    const node: WorkspaceNode = { kind: "workspace", ws, depth, children: [] };
+    const node: WorkspaceNode = { kind: "workspace", ws, depth, hidden: isHiddenWorkspace(hidden, ws), children: [] };
     nodes.set(ws.id, node);
     container.children.push(node);
     return node;
   }
 
-  const roots = agentRoots(agents, byId, filter, label, makeSearch(filter, workspaces, label));
+  const roots = agentRoots(agents, byId, filter, label, makeSearch(filter, workspaces, label), hidden);
   for (const node of roots) {
     const ws = byId.get(node.agent.workspaceId);
     if (ws) attach(ws);
   }
   for (const node of roots) {
-    const container = nodes.get(node.agent.workspaceId) ?? project("", "工作区不可用");
+    const container = nodes.get(node.agent.workspaceId) ?? project(node.agent.hostId, "", "工作区不可用");
     container.children.push(node);
   }
   function hasAgents(node: TreeNode): boolean {
@@ -117,4 +128,22 @@ export function buildTeamTree(
     return node.children.length > 0;
   }
   return [...projects.values()].filter(hasAgents);
+}
+
+/** Partition snapshots by host before building one tree per host, so duplicate IDs never mix. */
+export function buildHostsTree(
+  hosts: readonly HostSummary[],
+  workspaces: readonly PluginWorkspaceSnapshot[],
+  agents: readonly PluginAgentSnapshot[],
+  filter: TeamFilter,
+  label: (agent: PluginAgentSnapshot) => string | null = profileName,
+): HostNode[] {
+  return hosts.map(host => {
+    const hostWorkspaces = workspaces.filter(ws => ws.hostId === host.serverId);
+    const hostAgents = agents.filter(agent => agent.hostId === host.serverId);
+    return {
+      kind: "host", id: host.serverId, label: host.label, status: host.status,
+      children: buildTeamTree([], hostWorkspaces, hostAgents, filter, label),
+    };
+  });
 }

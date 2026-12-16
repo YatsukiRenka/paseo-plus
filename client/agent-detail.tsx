@@ -1,6 +1,6 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View, type PressableProps } from "react-native";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "../shared/types";
 import { agentStatus, defaultFilter } from "./status";
@@ -43,13 +43,14 @@ type DetailProps = {
   agents: readonly PluginAgentSnapshot[];
   workspace?: PluginWorkspaceSnapshot;
   usage: ReturnType<typeof useUsage>;
-  select: (id: string) => void;
+  usageHint?: string;
+  select: (id: string, hostId?: string) => void;
 };
 
-export function AgentDetail({ screen, agent, profile, agents, workspace, usage, select }: DetailProps) {
+export function AgentDetail({ screen, agent, profile, agents, workspace, usage, usageHint, select }: DetailProps) {
   const { theme, host, navigation } = screen;
   const { colors, fontSize } = theme;
-  const parent = agents.find(item => item.id === agent.parentAgentId);
+  const parent = agents.find(item => item.id === agent.parentAgentId && item.hostId === agent.hostId);
   const body = { color: colors.foreground, fontSize: fontSize?.base ?? 14 };
   const caption = { color: colors.foregroundMuted, fontSize: fontSize?.sm ?? 12 };
   const field = (label: string, value: ReactNode) => (
@@ -77,7 +78,7 @@ export function AgentDetail({ screen, agent, profile, agents, workspace, usage, 
         {field("模型", agent.model || "—")}
         {agent.currentModeId && field("模式", agent.currentModeId)}
         {agent.thinkingOptionId && field("思考强度", agent.thinkingOptionId)}
-        {parent && field("父级", <Button theme={theme} onPress={() => select(parent.id)}
+        {parent && field("父级", <Button theme={theme} onPress={() => select(parent.id, parent.hostId)}
           style={{ flexDirection: "row", alignItems: "center", minHeight: 36 }}>
           <Text style={[body, { flexShrink: 1 }]}>{parent.title || "未命名"}</Text>
           <Icon name="ChevronRight" size={16} color={colors.foregroundMuted} />
@@ -85,28 +86,34 @@ export function AgentDetail({ screen, agent, profile, agents, workspace, usage, 
       </View>
       <View style={{ flexDirection: "row", gap: 8 }}>
         <Button theme={theme} disabled={!navigation} style={[action, { backgroundColor: colors.accent }]}
-          onPress={() => navigation?.openAgent({ agentId: agent.id, serverId: host.id })}>
+          onPress={() => navigation?.openAgent({ agentId: agent.id, serverId: agent.hostId })}>
           <Icon name="ExternalLink" size={16} color={colors.accentForeground} />
           <Text style={[body, { color: colors.accentForeground }]}>打开会话</Text>
         </Button>
         <Button theme={theme} disabled={!navigation} style={[action, { borderWidth: 1, borderColor: colors.border }]}
-          onPress={() => navigation?.openWorkspace({ workspaceId: agent.workspaceId, serverId: host.id })}>
+          onPress={() => navigation?.openWorkspace({ workspaceId: agent.workspaceId, serverId: agent.hostId })}>
           <Icon name="FolderOpen" size={16} color={colors.foreground} />
           <Text style={body}>打开工作区</Text>
         </Button>
       </View>
       {!navigation && <Text style={caption}>当前版本不支持跳转</Text>}
-      <UsageDetail theme={theme} loading={usage.loading} error={usage.error}
-        details={usageDetails(usage.results.get(agent.id)?.stats ?? null)} />
+      {usageHint ? <Text style={caption}>{usageHint}</Text>
+        : <UsageDetail theme={theme} loading={usage.loading} error={usage.error}
+          details={usageDetails(usage.results.get(agent.id)?.stats ?? null)} />}
     </ScrollView>
   );
 }
 
 export function DetailScreen(screen: PluginScreenProps) {
   const { theme, host, params, openScreen } = screen;
-  const { agents, workspaces, probes, loading, label } = useTeamData(host.id, defaultFilter);
-  const agent = agents.find(item => item.id === params.agentId);
-  const usage = useUsage(host.id, agent ? [agent.id] : [], true);
+  // Detail params carry their own host: another host's session still opens with its serverId.
+  const targetHost = params.hostId || host.id;
+  const hosts = useMemo(() => [{
+    serverId: targetHost, label: targetHost === host.id ? host.label : targetHost, status: targetHost === host.id ? "online" : undefined,
+  }], [targetHost, host.id, host.label]);
+  const { agents, workspaces, probes, loading, label } = useTeamData(hosts, host.id, defaultFilter);
+  const agent = agents.find(item => item.id === params.agentId && item.hostId === targetHost);
+  const usage = useUsage(host.id, agent && targetHost === host.id ? [agent.id] : [], true);
   const text = { color: theme.colors.foreground, fontSize: theme.fontSize?.base ?? 14 };
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.surface0, padding: 12, gap: 8 }}>
@@ -118,8 +125,10 @@ export function DetailScreen(screen: PluginScreenProps) {
       </Button>
       <View style={{ flex: 1, backgroundColor: theme.colors.surface1, borderColor: theme.colors.border, borderWidth: 1, borderRadius: 12 }}>
         {loading || !agent ? <Text style={[text, { padding: 16 }]}>{loading ? "正在加载…" : "此智能体已不可用。"}</Text> : (
-          <AgentDetail screen={screen} agent={agent} profile={label(agent)} agents={agents} workspace={workspaces.find(ws => ws.id === agent.workspaceId)}
-            usage={usage} select={agentId => openScreen({ screenId: "detail", params: { agentId } })} />
+          <AgentDetail screen={screen} agent={agent} profile={label(agent)} agents={agents}
+            workspace={workspaces.find(ws => ws.id === agent.workspaceId && ws.hostId === agent.hostId)}
+            usage={usage} usageHint={targetHost === host.id ? undefined : "此会话属于其他主机，切换主机后查看用量。"}
+            select={(agentId, hostId) => openScreen({ screenId: "detail", params: { agentId, hostId: hostId ?? targetHost } })} />
         )}
       </View>
     </View>

@@ -1,20 +1,27 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
+import { useHosts, useSettings } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
+import type { DisclosureDefaults } from "../shared/disclosure";
 import { projectReadings } from "../shared/project-usage";
+import { disclosureDefaults, disclosureSettings } from "../shared/settings";
 import { selectedAgent } from "../shared/tree";
 import type { TeamFilter, TreeNode } from "../shared/types";
 import { toReadings } from "../shared/usage";
+import type { HostSummary } from "../shared/visibility";
 import { AgentDetail, Button, Status } from "./agent-detail";
 import { ProfilesView } from "./profiles-view";
-import { agentStatus, chips, defaultFilter, labels, relativeTime, workspaceStatus } from "./status";
+import { agentStatus, chips, defaultFilter, hostStatusLabel, labels, relativeTime, workspaceStatus } from "./status";
 import { teamRows } from "./team-rows";
 import { formatUsage } from "./usage-format";
+import { useDisclosure } from "./use-disclosure";
 import { useTeamData } from "./use-team-data";
 import { useUsage } from "./use-usage";
 
 const row = { flexDirection: "row", alignItems: "center" } as const;
+/** A filter reveals every match; manual folds stay inside that filtered view only. */
+const filterDefaults: DisclosureDefaults = { hosts: false, projects: false, subagents: false };
 type Theme = PluginScreenProps["theme"];
 
 function panelStyle({ colors }: Theme) {
@@ -29,16 +36,17 @@ const loadingValues = { turnsSteps: "…", speed: "…", tokens: "…", cache: "
 
 function ProjectHeading({ theme, project, inline, compact, usage, expanded, onPress }: {
   theme: Theme; project: Extract<TreeNode, { kind: "project" }>; inline: boolean; compact: boolean;
-  usage: ReturnType<typeof useUsage>; expanded: boolean; onPress: () => void;
+  usage: ReturnType<typeof useUsage> | undefined; expanded: boolean; onPress: () => void;
 }) {
   const { colors, fontSize } = theme;
   const caption = { fontSize: fontSize?.sm ?? 12, color: colors.foregroundMuted };
-  const readings = projectReadings(project, usage.results);
-  const { known, of } = readings;
-  const partial = !usage.loading && known > 0 && known < of;
-  const values = usage.loading ? loadingValues : formatUsage(readings);
+  const readings = usage ? projectReadings(project, usage.results) : undefined;
+  const { known, of } = readings ?? { known: 0, of: 0 };
+  const partial = !!usage && !usage.loading && known > 0 && known < of;
+  const values = !usage || usage.loading ? loadingValues : formatUsage(readings!);
   const retry = "用量统计暂不可用，正在重试。";
-  const label = usage.error ? retry : values.label + (partial ? `，${of} 个会话中 ${known} 个有数据` : "");
+  const switchHost = "切换主机后查看用量。";
+  const label = !usage ? switchHost : usage.error ? retry : values.label + (partial ? `，${of} 个会话中 ${known} 个有数据` : "");
   return (
     <View accessibilityRole="header">
       <Button theme={theme} accessibilityLabel={`${project.label}，项目汇总，${label}`}
@@ -53,14 +61,40 @@ function ProjectHeading({ theme, project, inline, compact, usage, expanded, onPr
           </Text>
         </View>
         <View style={[row, { justifyContent: "flex-end", flexWrap: "wrap", gap: 8 }]}>
-          {usage.error ? <Text style={caption}>{retry}</Text> : <>
-            {partial && <Text style={caption}>{known}/{of}</Text>}
-            <UsageRow theme={theme} values={values} headings />
-          </>}
+          {!usage ? <Text style={caption}>{switchHost}</Text>
+            : usage.error ? <Text style={caption}>{retry}</Text> : <>
+              {partial && <Text style={caption}>{known}/{of}</Text>}
+              <UsageRow theme={theme} values={values} headings />
+            </>}
         </View>
       </Button>
     </View>
   );
+}
+
+function HostHeading({ theme, host, count, expanded, onPress }: {
+  theme: Theme; host: Extract<TreeNode, { kind: "host" }>; count: number; expanded: boolean; onPress: () => void;
+}) {
+  const { colors, fontSize } = theme;
+  const status = hostStatusLabel(host.status);
+  return (
+    <Button theme={theme} accessibilityLabel={`${host.label}，${count} 个会话，${expanded ? "已展开" : "已折叠"}`}
+      accessibilityState={{ expanded }} aria-expanded={expanded} onPress={onPress}
+      style={[row, { minHeight: 40, paddingLeft: 12, paddingRight: 12, gap: 8,
+        borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface2, borderRadius: 0 }]}>
+      <Chevron theme={theme} expanded={expanded} />
+      <Icon name="Server" size={16} color={colors.foregroundMuted} />
+      <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, fontSize: fontSize?.base ?? 14, fontWeight: "600", color: colors.foreground }}>{host.label}</Text>
+      {!!status && <Text style={{ fontSize: fontSize?.sm ?? 12, color: host.status === "error" ? colors.statusDanger : colors.foregroundMuted }}>{status}</Text>}
+      <View style={{ flexGrow: 1 }} />
+      <Text style={{ fontSize: fontSize?.sm ?? 12, color: colors.foregroundMuted }}>{count} 个会话</Text>
+    </Button>
+  );
+}
+
+function countAgents(node: TreeNode): number {
+  const own = node.kind === "agent" && !node.contextOnly ? 1 : 0;
+  return own + node.children.reduce((sum, child) => sum + countAgents(child), 0);
 }
 
 function UsageRow({ theme, values, headings }: { theme: Theme; values: ReturnType<typeof formatUsage>; headings?: boolean }) {
@@ -86,7 +120,7 @@ function TeamList({ screen, compact, data, list, filter, toggleRow }: {
 }) {
   const { theme, host, navigation } = screen;
   const { colors, fontSize } = theme;
-  const [selected, setSelected] = useState<{ id: string; linkedFrom?: TeamFilter }>();
+  const [selected, setSelected] = useState<{ id: string; hostId?: string; linkedFrom?: TeamFilter }>();
   const [listWidth, setListWidth] = useState(0);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -95,12 +129,15 @@ function TeamList({ screen, compact, data, list, filter, toggleRow }: {
   }, []);
   const { rows, visible, agentIds } = list;
   const current = selectedAgent(visible, data.agents, selected, filter);
-  const usageIds = !compact && current && !agentIds.includes(current.id) ? [...agentIds, current.id] : agentIds;
+  // Only the plugin host answers usage RPCs; other hosts never receive a request.
+  const usageIds = visible.filter(node => node.agent.hostId === host.id).map(node => node.agent.id);
+  if (current?.hostId === host.id && !usageIds.includes(current.id)) usageIds.push(current.id);
   const usage = useUsage(host.id, usageIds, true);
-  const workspaces = new Map(data.workspaces.map(ws => [ws.id, ws]));
-  const select = (agentId: string) => {
-    if (compact) screen.openScreen({ screenId: "detail", params: { agentId } });
-    else setSelected({ id: agentId, linkedFrom: agentIds.includes(agentId) ? undefined : filter });
+  const unavailableUsage = { results: new Map(), loading: false, error: false };
+  const workspaces = new Map(data.workspaces.map(ws => [`${ws.hostId}:${ws.id}`, ws]));
+  const select = (agentId: string, hostId?: string) => {
+    if (compact) screen.openScreen({ screenId: "detail", params: { agentId, hostId: hostId ?? host.id } });
+    else setSelected({ id: agentId, hostId, linkedFrom: visible.some(node => node.agent.id === agentId && node.agent.hostId === hostId) ? undefined : filter });
   };
   const body = { fontSize: fontSize?.base ?? 14, color: colors.foreground };
   const meta = { fontSize: fontSize?.sm ?? 12, color: colors.foregroundMuted };
@@ -114,9 +151,13 @@ function TeamList({ screen, compact, data, list, filter, toggleRow }: {
   function renderRow({ node, key, level, childAgent, expanded }: typeof rows[number]) {
     const paddingLeft = 12 + indent * Math.min(level, compact || tight ? 5 : 8);
     const onPress = () => toggleRow(key);
+    if (node.kind === "host") return (
+      <HostHeading key={key} theme={theme} host={node}
+        count={countAgents(node)} expanded={expanded} onPress={onPress} />
+    );
     if (node.kind === "project") return (
-      <ProjectHeading key={key} theme={theme} project={node} inline={listWidth >= 560} compact={compact} usage={usage}
-        expanded={expanded} onPress={onPress} />
+      <ProjectHeading key={key} theme={theme} project={node} inline={listWidth >= 560} compact={compact}
+        usage={node.hostId === host.id ? usage : undefined} expanded={expanded} onPress={onPress} />
     );
     if (node.kind === "workspace") {
       const { ws } = node;
@@ -137,15 +178,15 @@ function TeamList({ screen, compact, data, list, filter, toggleRow }: {
       );
     }
     const { agent } = node;
-    const active = !compact && agent.id === current?.id;
+    const active = !compact && agent.id === current?.id && agent.hostId === current?.hostId;
     const title = agent.title || "未命名";
     const status = agentStatus(agent, colors);
-    const workspace = workspaces.get(agent.workspaceId)?.name || agent.workspaceId;
+    const workspace = workspaces.get(`${agent.hostId}:${agent.workspaceId}`)?.name || agent.workspaceId;
     const profile = node.profileLabel || "未标记";
     const time = relativeTime(agent.lastActivityAt, now);
-    const values = usage.loading
-      ? loadingValues
-      : formatUsage(toReadings(usage.results.get(agent.id)?.stats ?? null));
+    const ownHost = agent.hostId === host.id;
+    const values = !ownHost ? formatUsage(toReadings(null))
+      : usage.loading ? loadingValues : formatUsage(toReadings(usage.results.get(agent.id)?.stats ?? null));
     const stats = <UsageRow theme={theme} values={values} />;
     const name = <>
       {childAgent && <Icon name="CornerDownRight" size={16} color={colors.foregroundMuted} />}
@@ -159,9 +200,9 @@ function TeamList({ screen, compact, data, list, filter, toggleRow }: {
           style={[slot, { alignItems: "center", justifyContent: inline ? "center" : "flex-start", paddingTop: compact ? 8 : inline ? 0 : 12 }]}>
           <Chevron theme={theme} expanded={expanded} />
         </Button> : <View style={slot} />}
-        <Button theme={theme} accessibilityLabel={[title, status.text, workspace, profile, values.label].join("，")}
+        <Button theme={theme} accessibilityLabel={[title, status.text, workspace, profile, ownHost ? values.label : "用量需切换主机"].join("，")}
           accessibilityState={{ selected: active }} aria-selected={active}
-          onPress={() => select(agent.id)} style={{ flex: 1, minHeight: compact ? 64 : inline ? 36 : 52, justifyContent: "center", paddingRight: 8 }}>
+          onPress={() => select(agent.id, agent.hostId)} style={{ flex: 1, minHeight: compact ? 64 : inline ? 36 : 52, justifyContent: "center", paddingRight: 8 }}>
           {compact ? <>
             <View style={[row, { gap: 8 }]}>{name}<Status theme={theme} value={status} /></View>
             <Text numberOfLines={1} style={meta}>{profile} · {agent.model || "—"} · {time}</Text>
@@ -176,7 +217,7 @@ function TeamList({ screen, compact, data, list, filter, toggleRow }: {
           {!inline && stats}
         </Button>
         {!compact && <Button theme={theme} accessibilityLabel={"打开会话，" + title} disabled={!navigation}
-          onPress={() => navigation?.openAgent({ agentId: agent.id, serverId: host.id })}
+          onPress={() => navigation?.openAgent({ agentId: agent.id, serverId: agent.hostId })}
           style={{ width: 32, height: 36, justifyContent: "center", alignItems: "center" }}>
           <Icon name="ArrowUpRight" size={16} color={colors.foregroundMuted} />
         </Button>}
@@ -191,7 +232,9 @@ function TeamList({ screen, compact, data, list, filter, toggleRow }: {
       </View>
       {!compact && current && <View style={[panel, { flex: 1, minWidth: 320 }]}>
         <AgentDetail screen={screen} agent={current} profile={data.label(current)} agents={data.agents}
-          workspace={workspaces.get(current.workspaceId)} select={select} usage={usage} />
+          workspace={workspaces.get(`${current.hostId}:${current.workspaceId}`)} select={select}
+          usage={current.hostId === host.id ? usage : unavailableUsage}
+          usageHint={current.hostId === host.id ? undefined : "此会话属于其他主机，切换主机后查看用量。"} />
       </View>}
     </View>
   );
@@ -205,24 +248,25 @@ export function DashboardScreen(screen: PluginScreenProps) {
   const [profiles, setProfiles] = useState(false);
   const [filter, setFilter] = useState<TeamFilter>(defaultFilter);
   const compact = layout.compact || narrow;
-  const data = useTeamData(host.id, filter);
+  const configured = useHosts();
+  const hosts = useMemo<HostSummary[]>(() => {
+    const list = configured.map(item => ({ serverId: item.serverId, label: item.label, status: item.status as string }));
+    const own = list.find(item => item.serverId === host.id);
+    if (!own) list.unshift({ serverId: host.id, label: host.label, status: "online" });
+    return list;
+  }, [configured, host.id, host.label]);
+  const data = useTeamData(hosts, host.id, filter);
   const { counts, agents, probes, loading } = data;
-  const [normal, setNormal] = useState(() => new Set<string>());
-  const [filtered, setFiltered] = useState(() => new Set<string>());
-  useEffect(() => setNormal(new Set()), [host.id]);
-  useEffect(() => setFiltered(new Set()), [host.id, filter.query, filter.status]);
+  const settings = useSettings(disclosureSettings);
+  const values = settings.status === "ready" ? settings.values : null;
+  const defaults = useMemo(() => disclosureDefaults(values), [values]);
+  const normal = useDisclosure(defaults, host.id);
+  const filtered = useDisclosure(filterDefaults, `${host.id}\0${filter.query}\0${filter.status}`);
   const filtering = filter.query.trim() !== "" || filter.status !== "all";
-  const collapsed = filtering ? filtered : normal;
+  const visible = filtering ? filtered : normal;
+  const collapsed = visible.collapsed;
   const list = useMemo(() => teamRows(data.tree, collapsed), [data.tree, collapsed]);
-  function toggleRow(key: string) {
-    const setCollapsed = filtering ? setFiltered : setNormal;
-    setCollapsed(previous => {
-      const next = new Set(previous);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }
+  const toggleRow = visible.toggle;
   const body = { color: colors.foreground, fontSize: fontSize?.base ?? 14 };
   const search = (
     <View style={[row, { flex: compact ? undefined : 2, minHeight: compact ? 44 : 36, paddingHorizontal: 12, gap: 8,
@@ -258,7 +302,7 @@ export function DashboardScreen(screen: PluginScreenProps) {
   );
   function team(): ReactNode {
     if (loading) return <Text style={body}>正在加载…</Text>;
-    if (!agents.length) return <Text style={body}>此主机暂无智能体。新建会话后会自动出现。</Text>;
+    if (!agents.length) return <Text style={body}>所有主机暂无智能体。新建会话后会自动出现。</Text>;
     if (!counts[filter.status]) return (
       <View style={{ alignItems: "center", paddingVertical: 24, gap: 8 }}>
         <Text style={body}>没有符合条件的智能体。</Text>

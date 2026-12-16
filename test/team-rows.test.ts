@@ -15,10 +15,11 @@ const tree: TreeNode[] = [{
     ],
   }],
 }];
-const keys = (...closed: string[]) => teamRows(tree, new Set(closed)).rows.map(row => row.key);
+const folded = (...closed: string[]) => (key: string) => closed.includes(key);
+const keys = (...closed: string[]) => teamRows(tree, folded(...closed)).rows.map(row => row.key);
 
 test("折叠只隐藏本层的后代，同 ID 的项目、工作区和智能体独立", () => {
-  assert.deepEqual(teamRows([], new Set()).rows, []);
+  assert.deepEqual(teamRows([], () => false).rows, []);
   assert.deepEqual(keys(), ["p:x", "w:x", "a:x", "a:child", "a:leaf", "w:branch", "a:other"]);
   assert.deepEqual(keys("p:x"), ["p:x"]);
   assert.deepEqual(keys("w:x"), ["p:x", "w:x"]);
@@ -27,7 +28,7 @@ test("折叠只隐藏本层的后代，同 ID 的项目、工作区和智能体�
 });
 
 test("折叠整个项目仍保留用量请求和已选后代", () => {
-  const { visible, agentIds } = teamRows(tree, new Set(["p:x"]));
+  const { visible, agentIds } = teamRows(tree, folded("p:x"));
   assert.deepEqual(agentIds, ["x", "child", "leaf", "other"]);
   const filter = { query: "", status: "all", showBackground: false } as const;
   assert.equal(selectedAgent(visible, [], { id: "leaf" }, filter)?.id, "leaf");

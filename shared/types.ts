@@ -11,8 +11,9 @@ export interface TeamFilter {
 }
 
 export type TreeNode =
-  | { kind: "project"; id: string; label: string; children: TreeNode[] }
-  | { kind: "workspace"; ws: PluginWorkspaceSnapshot; depth: number; children: TreeNode[] }
+  | { kind: "host"; id: string; label: string; status?: string; children: TreeNode[] }
+  | { kind: "project"; id: string; hostId?: string; label: string; children: TreeNode[] }
+  | { kind: "workspace"; ws: PluginWorkspaceSnapshot; depth: number; hidden?: boolean; children: TreeNode[] }
   | {
       kind: "agent";
       agent: PluginAgentSnapshot;

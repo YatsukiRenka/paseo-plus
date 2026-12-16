@@ -85,7 +85,7 @@ async function check(page, url) {
   await text('清除筛选').click();
   await row('布局设计').waitFor();
   await open(wide, 'light', 'host-empty');
-  await page.getByText(/此主机暂无智能体/).waitFor();
+  await page.getByText(/所有主机暂无智能体/).waitFor();
   assert.equal(await summary.count(), 0);
   await shot('host-empty');
   await open(wide, 'light', 'profiles-error');
@@ -699,6 +699,206 @@ async function check(page, url) {
   assert.ok(requests.every(call => call.hostId === 'preview' && call.agentIds.length === 1));
   assert.notEqual(requests[0].agentIds[0], requests[1].agentIds[0]);
   await shot('stats/late-response');
+
+  // 多主机场景：宽屏侧栏与看板、首台主机同时折叠、混合/专用目录与子会话、第二主机同 ID 导航、窄屏深色第二主机详情。
+  await open(wide, 'light', 'hosts');
+  const sidebarHost = name => page.getByRole('button', { name: new RegExp(`^${name}，\\d+ 个工作区`) });
+  const sidebarSession = name => page.locator(`[aria-label^="侧栏会话：${name}"]`);
+  const sidebarProject = name => page.getByRole('button', { name: new RegExp(`^${name}，\\d+ 个工作区`) });
+  const dashboardHost = name => dashboard.getByRole('button', { name: new RegExp(`^${name}，\\d+ 个会话`) });
+  const paddingLeft = locator => locator.evaluate(el => parseFloat(getComputedStyle(el).paddingLeft));
+  await sidebarHost('演示主机').waitFor();
+  await sidebarHost('第二主机').waitFor();
+  await dashboardHost('演示主机').waitFor();
+  await dashboardHost('第二主机').waitFor();
+  assert.match(await sidebarHost('演示主机').getAttribute('aria-label'), /^演示主机，5 个工作区，已展开$/);
+  assert.match(await sidebarHost('第二主机').getAttribute('aria-label'), /^第二主机，1 个工作区，已展开$/);
+  assert.match(await dashboardHost('演示主机').getAttribute('aria-label'), /^演示主机，11 个会话，已展开$/);
+  assert.match(await dashboardHost('第二主机').getAttribute('aria-label'), /^第二主机，2 个会话，已展开$/);
+  assert.equal(await page.locator('[aria-label^="混合目录，feat/mixed"]').count(), 1);
+  assert.equal(await dashboard.locator('[aria-label^="混合目录，feat/mixed"]').count(), 1);
+  for (const prefix of ['子代理草稿，feat/sub', '子代理空目录，feat/empty', '后台工作区，chore/bg']) {
+    assert.equal(await page.locator(`[aria-label^="${prefix}"]`).count(), 0, prefix);
+  }
+  assert.equal(await page.locator('[aria-label^="侧栏工作区：Studio core"]').count(), 0, '已归档空工作树不出现行');
+  assert.equal(await page.locator('[aria-label^="core，"]').count(), 0, '已归档空工作树不出现项目头');
+  await sidebarProject('海图工作室').waitFor();
+  await sidebarProject('航线手册').waitFor();
+  assert.equal(await page.locator('[aria-label^="子代理空目录"]').count(), 0);
+  assert.equal(await page.locator('[aria-label^="后台工作区"]').count(), 0);
+  assert.equal(await sidebarSession('子代理草稿').count(), 1);
+  assert.ok(await paddingLeft(sidebarSession('子代理草稿').first()) > await paddingLeft(sidebarSession('布局设计').first()),
+    '隐藏目录的子会话缩进到父会话下');
+  const childSession = dashboard.locator('[aria-label^="子代理草稿，"]');
+  assert.equal(await childSession.count(), 1);
+  assert.match(await childSession.getAttribute('aria-label'), /^子代理草稿，空闲，/);
+  await row('混合子会话').waitFor();
+  await shot('hosts-wide');
+
+  await page.getByRole('button', { name: '海图工作室，4 个工作区，已展开', exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: '海图工作室，4 个工作区，已折叠', exact: true })
+    .getAttribute('aria-expanded'), 'false');
+  await sidebarSession('布局设计').waitFor({ state: 'hidden' });
+  await row('布局设计').waitFor();
+  await page.getByRole('button', { name: '海图工作室，4 个工作区，已折叠', exact: true }).click();
+  await sidebarSession('布局设计').waitFor();
+
+  await page.getByRole('button', { name: '在第二主机项目中新建工作区', exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => window.preview.visits.at(-1)), { projectId: 'atlas', serverId: 'second' });
+  await sidebarSession('第二主机布局').click();
+  assert.deepEqual(await page.evaluate(() => window.preview.visits.at(-1)), { agentId: 'layout', serverId: 'second' });
+  await page.locator('[aria-label^="侧栏工作区：空闲工作区"]').click();
+  assert.deepEqual(await page.evaluate(() => window.preview.visits.at(-1)), { workspaceId: 'idle', serverId: 'preview' });
+
+  await search.fill('子代理草稿');
+  await dashboardHost('演示主机').filter({ hasText: '1 个会话' }).waitFor();
+  assert.match(await dashboardHost('演示主机').getAttribute('aria-label'), /^演示主机，1 个会话，/);
+  await row('布局设计').waitFor();
+  await search.fill('');
+  await dashboardHost('演示主机').filter({ hasText: '11 个会话' }).waitFor();
+
+  await sidebarHost('演示主机').click();
+  await dashboardHost('演示主机').click();
+  assert.equal(await sidebarHost('演示主机').getAttribute('aria-expanded'), 'false');
+  assert.equal(await dashboardHost('演示主机').getAttribute('aria-expanded'), 'false');
+  assert.equal(await page.locator('[aria-label^="海图工作室，"]').count(), 0);
+  await page.getByRole('button', { name: '第二主机项目，1 个工作区，已展开', exact: true }).waitFor();
+  assert.equal(await project('海图工作室').count(), 0);
+  await project('第二主机项目').waitFor();
+  await row('布局设计').waitFor({ state: 'hidden' });
+  await row('第二主机布局').waitFor();
+  await shot('hosts-collapsed');
+
+  await row('第二主机布局').click();
+  assert.equal(await row('第二主机布局').getAttribute('aria-selected'), 'true');
+  await text('此会话属于其他主机，切换主机后查看用量。').waitFor();
+  await dashboard.getByRole('button', { name: '打开会话，第二主机布局' }).click();
+  assert.deepEqual(await page.evaluate(() => window.preview.visits.at(-1)), { agentId: 'layout', serverId: 'second' });
+  const visits = await page.evaluate(() => window.preview.visits.length);
+  await page.locator('[aria-label="第二主机布局的1个子会话，已展开"]').click();
+  await sidebarSession('第二主机子会话').waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => window.preview.visits.length), visits, '折叠子会话不应导航');
+  await page.locator('[aria-label="第二主机布局的1个子会话，已折叠"]').click();
+  await sidebarSession('第二主机子会话').waitFor();
+  assert.equal(await page.evaluate(() => window.preview.visits.length), visits, '展开子会话不应导航');
+
+  await open(compact, 'dark', 'hosts');
+  await row('第二主机布局').click();
+  await page.getByTestId('detail').waitFor();
+  await text('第二主机布局').waitFor();
+  await text('打开会话').waitFor();
+  await shot('hosts-compact-dark-detail');
+
+  await open(wide, 'dark', 'hosts');
+  await sidebarHost('演示主机').waitFor();
+  await sidebarSession('子代理草稿').waitFor();
+  await shot('hosts-wide-dark');
+
+  // 设置页场景：settings、settings-loading、settings-error、settings-invalid、settings-save-error。
+  {
+    const settingsSwitch = id => page.getByTestId(id);
+    const switchValue = id => settingsSwitch(id).getAttribute('aria-checked');
+    const devToggle = page.getByTestId('preview-toggle-route');
+    const openDashboard = async () => { await devToggle.click(); await dashboard.waitFor(); };
+    const openSettings = async () => { await devToggle.click(); await page.getByTestId('disclosure-settings').waitFor(); };
+
+    await page.setViewportSize(wide);
+    await page.goto(`${url}?theme=dark&case=settings`);
+    await page.getByTestId('disclosure-settings').waitFor();
+    assert.equal(await switchValue('settings-collapse-subagents'), 'true');
+    assert.equal(await switchValue('settings-collapse-hosts'), 'false');
+    assert.equal(await switchValue('settings-collapse-projects'), 'false');
+    await shot('settings-wide-dark');
+
+    await page.setViewportSize(compact);
+    await page.goto(`${url}?theme=dark&case=settings`);
+    await page.getByTestId('disclosure-settings').waitFor();
+    assert.equal(await switchValue('settings-collapse-subagents'), 'true');
+    await shot('settings-compact-dark');
+
+    await page.setViewportSize(wide);
+    await page.goto(`${url}?theme=light&case=settings`);
+    await page.getByTestId('disclosure-settings').waitFor();
+    await shot('settings-wide-light');
+    await openDashboard();
+    await row('布局设计').waitFor();
+    await sidebarHost('演示主机').waitFor();
+    await sidebarSession('布局设计').waitFor();
+    assert.equal(await disclosure('布局设计').getAttribute('aria-expanded'), 'false');
+    assert.equal(await row('图例审查').count(), 0, '看板默认收起子代理');
+    assert.equal(await page.locator('[aria-label^="侧栏会话：图例审查"]').count(), 0, '侧栏默认收起子代理');
+    assert.equal(await page.locator('[aria-label="布局设计的2个子会话，已折叠"]').count(), 1);
+    await shot('settings-default-folds');
+    await disclosure('布局设计').click();
+    await row('图例审查').waitFor();
+    assert.equal(await disclosure('图例审查').getAttribute('aria-expanded'), 'false');
+    assert.equal(await row('配色校验').count(), 0);
+    assert.equal(await page.locator('[aria-label^="侧栏会话：图例审查"]').count(), 0, '手动展开只影响当前视图');
+    await search.fill('配色');
+    await row('配色校验').waitFor();
+    await search.fill('');
+    await row('配色校验').waitFor({ state: 'hidden' });
+    await row('图例审查').waitFor();
+    assert.equal(await disclosure('布局设计').getAttribute('aria-expanded'), 'true', '清空搜索恢复手动展开');
+
+    await openSettings();
+    await settingsSwitch('settings-collapse-subagents').click();
+    await page.locator('[data-testid="settings-collapse-subagents"][aria-checked="false"]').waitFor();
+    await openDashboard();
+    await sidebarSession('图例审查').waitFor();
+    await row('图例审查').waitFor();
+    await sidebarSession('配色校验').waitFor();
+    await row('配色校验').waitFor();
+    await openSettings();
+    assert.equal(await switchValue('settings-collapse-subagents'), 'false', '重新挂载后保留子代理默认值');
+
+    await settingsSwitch('settings-collapse-hosts').click();
+    await page.locator('[data-testid="settings-collapse-hosts"][aria-checked="true"]').waitFor();
+    await openDashboard();
+    await dashboardHost('演示主机').waitFor();
+    assert.equal(await sidebarHost('演示主机').getAttribute('aria-expanded'), 'false');
+    assert.equal(await dashboardHost('演示主机').getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.locator('[aria-label^="侧栏会话：布局设计"]').count(), 0);
+    assert.equal(await row('布局设计').count(), 0);
+    await openSettings();
+    assert.equal(await switchValue('settings-collapse-subagents'), 'false', '重新挂载后保留已保存的开关');
+    assert.equal(await switchValue('settings-collapse-hosts'), 'true');
+    assert.equal(await switchValue('settings-collapse-projects'), 'false');
+    await text('收起父会话下的子代理，点击箭头可展开。').waitFor();
+    await text('侧栏和团队看板共用默认值。手动展开或收起只影响当前视图。').waitFor();
+
+    await settingsSwitch('settings-collapse-hosts').click();
+    await page.locator('[data-testid="settings-collapse-hosts"][aria-checked="false"]').waitFor();
+    await settingsSwitch('settings-collapse-projects').click();
+    await page.locator('[data-testid="settings-collapse-projects"][aria-checked="true"]').waitFor();
+    await openDashboard();
+    await sidebarProject('海图工作室').waitFor();
+    await project('海图工作室').waitFor();
+    assert.equal(await sidebarHost('演示主机').getAttribute('aria-expanded'), 'true');
+    assert.equal(await dashboardHost('演示主机').getAttribute('aria-expanded'), 'true');
+    assert.equal(await sidebarProject('海图工作室').getAttribute('aria-expanded'), 'false');
+    assert.equal(await project('海图工作室').getAttribute('aria-expanded'), 'false');
+    assert.equal(await sidebarSession('布局设计').count(), 0);
+    assert.equal(await row('布局设计').count(), 0);
+
+    await page.goto(`${url}?theme=light&case=settings-save-error`);
+    await page.getByTestId('disclosure-settings').waitFor();
+    assert.equal(await switchValue('settings-collapse-hosts'), 'false');
+    await settingsSwitch('settings-collapse-hosts').click();
+    await text('无法保存折叠设置，请检查主机连接。').waitFor();
+    assert.equal(await switchValue('settings-collapse-hosts'), 'false', '保存失败不改变开关');
+    assert.equal(await switchValue('settings-collapse-subagents'), 'true');
+    await page.getByRole('button', { name: '重新读取', exact: true }).waitFor();
+
+    await page.goto(`${url}?theme=light&case=settings-loading`);
+    await text('正在读取设置…').waitFor();
+    await page.goto(`${url}?theme=light&case=settings-error`);
+    await text('无法读取折叠设置。').waitFor();
+    await page.getByRole('button', { name: '重新读取', exact: true }).waitFor();
+    await page.goto(`${url}?theme=light&case=settings-invalid`);
+    await text('已保存的折叠设置无法解析。').waitFor();
+    await page.getByRole('button', { name: '恢复默认设置', exact: true }).waitFor();
+  }
 }
 
 await mkdir(join(shots, 'roles'), { recursive: true });

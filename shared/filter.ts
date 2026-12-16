@@ -15,11 +15,11 @@ export function profileName(agent: PluginAgentSnapshot): string | null {
 
 export function makeSearch(filter: TeamFilter, workspaces: readonly PluginWorkspaceSnapshot[], label = profileName) {
   const query = filter.query.trim().toLowerCase();
-  const branches = new Map(workspaces.map(ws => [ws.id, ws.branch]));
+  const branches = new Map(workspaces.map(ws => [`${ws.hostId}:${ws.id}`, ws.branch]));
   return (agent: PluginAgentSnapshot) => {
     if (!filter.showBackground && agent.background) return false;
     if (!query) return true;
-    return [agent.title, branches.get(agent.workspaceId), label(agent)]
+    return [agent.title, branches.get(`${agent.hostId}:${agent.workspaceId}`), label(agent)]
       .some(value => value?.toLowerCase().includes(query));
   };
 }

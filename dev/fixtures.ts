@@ -5,6 +5,14 @@ import type { UsageResult, UsageStats } from "../shared/usage";
 export const host = { id: "preview", label: "演示主机" };
 const params = new URLSearchParams(location.search);
 export const scenario = params.get("case");
+
+/**
+ * The preview host's saved settings document. Settings scenarios start without one so the schema
+ * defaults apply; every legacy scenario explicitly saves all-expanded values to keep its assertions.
+ */
+export const savedDisclosureSettings = scenario?.startsWith("settings")
+  ? null
+  : { collapseSubagents: false, collapseHosts: false, collapseProjects: false };
 const dark = params.get("theme") === "dark";
 export const theme: PluginTheme = {
   colors: dark ? {
@@ -102,6 +110,12 @@ function roleAgents() {
 }
 
 export const otherHost = { id: "second", label: "第二主机" };
+export const hosts = scenario === "hosts"
+  ? [
+      { serverId: host.id, label: host.label, status: "online" as const },
+      { serverId: otherHost.id, label: otherHost.label, status: "online" as const },
+    ]
+  : [{ serverId: host.id, label: host.label, status: "online" as const }];
 const layout = { ...agent("20000000-0000-4000-8000-000000000001", "布局设计", main, "running", 2),
   provider: "antigravity", model: "gemini-3-pro" };
 const audit = agent("20000000-0000-4000-8000-000000000002", "图例审查", map, "idle", 4, profiles[1], null, layout.id);
@@ -156,7 +170,9 @@ export function usageResult(hostId: string, agentId: string, refreshed: boolean)
 export const agents = scenario?.startsWith("stats") ? sessions : showRoles ? roleAgents() : scenario === "host-empty" ? [] : [
   agent("layout", "布局设计", main, "running", 2, profiles[0]),
   agent("audit", "图例审查", map, "idle", 4, profiles[1], "permission", "layout"),
-  agent("colors", "配色校验", main, "idle", 7),
+  scenario === "settings"
+    ? agent("colors", "配色校验", map, "idle", 7, undefined, null, "audit")
+    : agent("colors", "配色校验", main, "idle", 7),
   agent("tiles", "瓦片加载", map, "running", 3, profiles[0]),
   agent("labels", "标注检查", map, "idle", 11, profiles[1], "finished"),
   agent("export", "导出预览", main, "error", 14),
@@ -164,3 +180,48 @@ export const agents = scenario?.startsWith("stats") ? sessions : showRoles ? rol
   agent("archive", "归档校对", guide, "closed", 86, profiles[2]),
   agent("helper", "后台索引", main, "running", 1),
 ];
+
+if (scenario === "hosts") {
+  const sub = { ...workspace("sub", "子代理草稿", "feat/sub", "guide", "running", main.id), parentAgent: ref("agent", "layout") };
+  const empty = { ...workspace("empty", "子代理空目录", "feat/empty", "atlas", "done", main.id), parentAgent: ref("agent", "layout") };
+  const background = { ...workspace("bg", "后台工作区", "chore/bg", "atlas", "done"), background: true };
+  const mixed = workspace("mixed", "混合目录", "feat/mixed", "atlas", "running", main.id);
+  const idle = workspace("idle", "空闲工作区", "chore/idle", "atlas", "done");
+  // An archived worktree that kept only its parent workspace: no session, so only the folder rule can hide it.
+  const studio = { ...workspace("studio", "Studio core", "feat/studio", "core", "done", main.id),
+    projectDisplayName: "core", title: "Studio core" };
+  workspaces.push(sub, empty, background, mixed, idle, studio);
+  agents.push(
+    agent("30000000-0000-4000-8000-000000000001", "子代理草稿", sub, "idle", 3, undefined, null, "layout"),
+    agent("30000000-0000-4000-8000-000000000002", "混合根会话", mixed, "idle", 5),
+    agent("30000000-0000-4000-8000-000000000003", "混合子会话", mixed, "running", 2, undefined, null, "layout"),
+  );
+
+  const otherRef = <K extends string>(kind: K, id: string) =>
+    ({ kind, id, hostId: otherHost.id, key: `${otherHost.id}:${kind}:${id}` });
+  const otherWorkspace = (id: string, name: string, branch: string, projectId: string,
+    indicator: PluginWorkspaceSnapshot["indicator"], parent?: string): PluginWorkspaceSnapshot => ({
+    id, ref: otherRef("workspace", id), name, branch, hostId: otherHost.id, projectId, project: otherRef("project", projectId),
+    projectDisplayName: "第二主机项目", projectKind: "git", projectRootPath: `/second/${projectId}`,
+    directory: `/second/${id}`, kind: parent ? "worktree" : "local_checkout",
+    parentWorkspace: parent ? otherRef("workspace", parent) : null, parentAgent: null, status: indicator, indicator,
+    background: false, labels: [], metadata: {}, indicatorLabel: null, pinnedAt: null, createdAt: ago(600),
+    lastPromptAt: null, title: null, statusEnteredAt: null, archivingAt: null, diffStat: null,
+  });
+  const otherMain = otherWorkspace("main", "第二主机工作区", "main", "atlas", "running");
+  const otherSub = { ...otherWorkspace("sub", "第二主机子目录", "feat/sub", "atlas", "running", otherMain.id),
+    parentAgent: otherRef("agent", "layout") };
+  workspaces.push(otherMain, otherSub);
+  const otherAgent = (id: string, title: string, ws: PluginWorkspaceSnapshot, status: PluginAgentSnapshot["status"],
+    parentAgentId: string | null = null): PluginAgentSnapshot => ({
+    id, ref: otherRef("agent", id), hostId: otherHost.id, workspace: ws.ref, workspaceId: ws.id, cwd: ws.directory,
+    title, status, attentionReason: null, requiresAttention: false, parentAgentId,
+    parentAgent: parentAgentId ? otherRef("agent", parentAgentId) : null, background: false, backgroundWork: { count: 0 },
+    provider: "antigravity", model: "gemini-3-pro", currentModeId: "default", thinkingOptionId: "high",
+    createdAt: ago(500), updatedAt: ago(4), lastActivityAt: ago(4), labels: {}, metadata: {},
+  });
+  agents.push(
+    otherAgent("layout", "第二主机布局", otherMain, "running"),
+    otherAgent("30000000-0000-4000-8000-000000000004", "第二主机子会话", otherSub, "idle", "layout"),
+  );
+}

@@ -8,6 +8,8 @@ import { DashboardScreen } from "./client/dashboard-screen";
 import { ComposerStats } from "./client/composer-stats";
 import { DetailScreen } from "./client/agent-detail";
 import { SidebarItem, AttentionCount } from "./client/sidebar-item";
+import { SidebarView } from "./client/sidebar-view";
+import { DisclosureSettingsScreen } from "./client/settings-screen";
 
 class ClientState extends Component<{ children: ReactNode; unavailable: ReactNode }> {
   state = { missing: !useAgent || !useAgents || !useWorkspace || !useWorkspaces };
@@ -49,7 +51,9 @@ export default function contribute(client: PluginClientContext) {
     client.addScreen({ id: "dashboard", title: "团队看板", Component: withClientState(DashboardScreen) }),
     client.addScreen({ id: "detail", title: "智能体详情", Component: withClientState(DetailScreen) }),
     client.addSidebarHeaderItem({ id: "dashboard", title: "团队看板", Component: Sidebar }),
+    client.addSidebarView({ id: "team", title: "Paseo Plus", description: "按主机和项目查看会话树", Component: SidebarView }),
     client.addComposerPillItem({ id: "session-stats", title: "当前会话用量", Component: ComposerStats }),
+    client.addSettingsScreen({ id: "disclosure", title: "Paseo Plus", icon: "ListTree", Component: DisclosureSettingsScreen }),
   ];
   return async () => {
     for (const remove of removers.reverse()) await remove();

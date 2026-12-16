@@ -1,10 +1,15 @@
-import { useAgents, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { useAgents, useHosts, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Text } from "react-native";
 
 export function AttentionCount({ host, theme }: PluginSidebarItemProps) {
-  const count = useAgents({ hosts: [host.id], where: agent => agent.requiresAttention }).length;
+  const configured = useHosts();
+  const hostIds = useMemo(() => {
+    const ids = configured.map(item => item.serverId);
+    return ids.includes(host.id) ? ids : [host.id, ...ids];
+  }, [configured, host.id]);
+  const count = useAgents({ hosts: hostIds, where: agent => agent.requiresAttention }).length;
   if (!count) return null;
   return (
     <Text accessibilityLabel={`需要关注 ${count}`} style={{

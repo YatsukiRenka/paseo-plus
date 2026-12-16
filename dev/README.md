@@ -1,4 +1,4 @@
-# 团队看板本地预览
+# Paseo Plus 本地预览
 
 在包含 `index.client.tsx`、`client/` 和 `shared/` 的项目根目录运行。使用 Node.js 22.21、已安装的 Edge 或 Chrome，浏览器无需下载。在 Git Bash 中执行以下命令。
 

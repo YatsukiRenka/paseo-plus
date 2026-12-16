@@ -1,10 +1,12 @@
 import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
-import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, RpcInput } from '@getpaseo/plugin';
+import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, RpcInput, SettingsDefinition } from '@getpaseo/plugin';
 import { inferProfilesRpc } from '../../shared/infer-rpc';
 import { usageRpc } from '../../shared/usage-rpc';
 import { inferProfile } from '../../shared/match';
 import { parseProfiles } from '../../shared/profiles';
-import { agents, host, launches, workspaces, profiles, scenario, usageResult } from '../fixtures';
+import {
+  agents, host, hosts, launches, workspaces, profiles, savedDisclosureSettings, scenario, usageResult,
+} from '../fixtures';
 
 async function inferProfiles(input: RpcInput<typeof inferProfilesRpc>) {
   const { agentIds } = inferProfilesRpc.input.parse(input);
@@ -101,6 +103,7 @@ export const useAgents = available ? collection(agents) : undefined;
 export const useWorkspaces = available ? collection(workspaces) : undefined;
 export const useAgent = available ? entity(agents) : undefined;
 export const useWorkspace = available ? entity(workspaces) : undefined;
+export const useHosts = () => hosts;
 
 type Observer = { snapshot: () => void; update: () => void };
 const observers = new Set<Observer>();
@@ -139,3 +142,93 @@ const paseo = {
   },
 };
 export const usePaseo = () => paseo;
+
+type SettingsValues = Record<string, unknown>;
+type SettingsSnapshot =
+  | { status: 'loading'; saving: boolean; saveError: string | null }
+  | { status: 'error'; error: string; saving: boolean; saveError: string | null }
+  | { status: 'invalid'; error: string; revision: string; saving: boolean; saveError: string | null }
+  | { status: 'ready'; values: SettingsValues; revision: string; saving: boolean; saveError: string | null };
+
+let settingsFailed = scenario === 'settings-error';
+const settingsStores = new Map<string, ReturnType<typeof createSettingsStore>>();
+
+function createSettingsStore(definition: SettingsDefinition) {
+  function initial(): SettingsSnapshot {
+    if (scenario === 'settings-loading') return { status: 'loading', saving: false, saveError: null };
+    if (settingsFailed) return { status: 'error', error: '演示主机暂时无法读取折叠设置。', saving: false, saveError: null };
+    if (scenario === 'settings-invalid') {
+      return { status: 'invalid', error: '已保存的文档不是可识别的折叠设置。', revision: 'invalid-1', saving: false, saveError: null };
+    }
+    const saved = definition.id === 'disclosure' ? savedDisclosureSettings : null;
+    const values = definition.schema.parse(saved ?? {}) as SettingsValues;
+    return { status: 'ready', values, revision: '1', saving: false, saveError: null };
+  }
+
+  let snapshot = initial();
+  const listeners = new Set<() => void>();
+  function emit() {
+    listeners.forEach(listener => listener());
+  }
+  function subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }
+  function getSnapshot() {
+    return snapshot;
+  }
+  async function save(values: unknown, revision: string) {
+    if (snapshot.status !== 'ready' || snapshot.saving) return false;
+    if (scenario === 'settings-save-error') {
+      snapshot = { ...snapshot, saveError: '无法保存折叠设置，请检查主机连接。' };
+      emit();
+      return false;
+    }
+    if (revision !== snapshot.revision) {
+      snapshot = { ...snapshot, saveError: '设置已在其他窗口更改，请重新读取。' };
+      emit();
+      return false;
+    }
+    const current = snapshot;
+    snapshot = { ...current, saving: true, saveError: null };
+    emit();
+    const parsed = definition.schema.parse(values) as SettingsValues;
+    await Promise.resolve();
+    snapshot = { ...current, values: parsed, revision: String(Number(current.revision) + 1), saving: false, saveError: null };
+    emit();
+    return true;
+  }
+  async function reset() {
+    if (snapshot.status === 'loading' || snapshot.status === 'error') return false;
+    snapshot = {
+      status: 'ready', values: definition.schema.parse({}) as SettingsValues,
+      revision: String(Date.now()), saving: false, saveError: null,
+    };
+    emit();
+    return true;
+  }
+  async function reload() {
+    snapshot = { status: 'loading', saving: false, saveError: null };
+    emit();
+    await Promise.resolve();
+    settingsFailed = false;
+    snapshot = initial();
+    emit();
+  }
+  return { subscribe, getSnapshot, save, reset, reload };
+}
+
+function settingsStore(definition: SettingsDefinition) {
+  let store = settingsStores.get(definition.id);
+  if (!store) {
+    store = createSettingsStore(definition);
+    settingsStores.set(definition.id, store);
+  }
+  return store;
+}
+
+export function useSettings(definition: SettingsDefinition) {
+  const store = settingsStore(definition);
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  return { ...snapshot, save: store.save, reset: store.reset, reload: store.reload };
+}

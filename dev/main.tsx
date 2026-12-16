@@ -1,16 +1,20 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { View, useWindowDimensions } from 'react-native';
-import type { PluginClientContext, PluginComposerPillItemContribution, PluginScreenContribution, PluginSidebarItemContribution,
-  PluginOpenScreenInput, PluginHostNavigationActions } from '@getpaseo/plugin/client';
+import type { PluginClientContext, PluginComposerPillItemContribution, PluginScreenContribution, PluginSettingsScreenContribution,
+  PluginSidebarItemContribution, PluginSidebarViewContribution, PluginOpenScreenInput,
+  PluginHostNavigationActions } from '@getpaseo/plugin/client';
 import contribute from '../index.client';
-import { host, otherHost, scenario, sessions, theme } from './fixtures';
+import { host, hosts, otherHost, scenario, sessions, theme, workspaces } from './fixtures';
 import { appendSession, finishInitialization, finishLayout, reconnect, recover, renameProfile, renameProfileOffline,
   RpcHost, usage } from './stubs/plugin-client';
 
 const screens = new Map<string, PluginScreenContribution>();
+const settingsScreens = new Map<string, PluginSettingsScreenContribution>();
 const dock = scenario?.startsWith('stats-composer-dock');
+const settingsMode = scenario?.startsWith('settings');
 let sidebar: PluginSidebarItemContribution;
+let sidebarView: PluginSidebarViewContribution;
 let composer: PluginComposerPillItemContribution | undefined;
 const cleanup = contribute({
   addComposerPillItem(item: PluginComposerPillItemContribution) {
@@ -22,9 +26,17 @@ const cleanup = contribute({
     screens.set(screen.id, screen);
     return () => { screens.delete(screen.id); };
   },
+  addSettingsScreen(screen: PluginSettingsScreenContribution) {
+    settingsScreens.set(screen.id, screen);
+    return () => { settingsScreens.delete(screen.id); };
+  },
   addSidebarHeaderItem(item: PluginSidebarItemContribution) {
     sidebar = item;
     return () => {};
+  },
+  addSidebarView(item: PluginSidebarViewContribution) {
+    sidebarView = item;
+    return () => { sidebarView = undefined as unknown as PluginSidebarViewContribution; };
   },
 } as PluginClientContext);
 const visits: unknown[] = [];
@@ -80,8 +92,16 @@ function ComposerPane({ initialHost, compact, openScreen }: {
   </RpcHost.Provider>;
 }
 
+const viewNavigation = {
+  openWorkspace(ref: { id: string; hostId: string }) { visits.push({ workspaceId: ref.id, serverId: ref.hostId }); },
+  openAgent(ref: { id: string; hostId: string }) { visits.push({ agentId: ref.id, serverId: ref.hostId }); },
+  openTerminal() {},
+  openProject(ref: { id: string; hostId: string }) { visits.push({ projectId: ref.id, serverId: ref.hostId }); },
+};
+
 function Preview() {
-  const [route, openScreen] = useState<PluginOpenScreenInput>({ screenId: 'dashboard' });
+  const [route, openScreen] = useState<PluginOpenScreenInput>(() => settingsMode
+    ? { screenId: 'disclosure' } : { screenId: 'dashboard' });
   const { width } = useWindowDimensions();
   const props = { theme, host, layout: { compact: width < 880, platform: 'web' as const }, openScreen };
   if (scenario?.startsWith('stats-composer')) {
@@ -91,19 +111,48 @@ function Preview() {
         <ComposerPane initialHost={otherHost} compact={props.layout.compact} openScreen={openScreen} />}
     </div>;
   }
+  const settings = settingsMode ? settingsScreens.get(route.screenId) : undefined;
   const screen = screens.get(route.screenId);
-  if (!screen) throw new Error('页面未注册 ' + route.screenId);
-  const Screen = screen.Component;
+  if (!settings && !screen) throw new Error('页面未注册 ' + route.screenId);
+  const Settings = settings?.Component;
+  const Screen = screen?.Component;
   const Sidebar = sidebar.Component;
-  return <View style={{ flex: 1, flexDirection: 'row', backgroundColor: theme.colors.surface0 }}>
-    {scenario === 'sidebar' && <View style={{ width: 248, padding: 12, backgroundColor: theme.colors.surface1 }}>
+  const SidebarView = sidebarView.Component;
+  const showSidebar = (scenario === 'sidebar' || scenario === 'hosts' ||
+    (settingsMode && route.screenId !== 'disclosure')) && !props.layout.compact;
+  const sidebarWidth = scenario === 'hosts' ? 296 : 320;
+  const content = <View style={{ flex: 1, flexDirection: 'row', backgroundColor: theme.colors.surface0 }}>
+    {showSidebar && <View style={{ width: sidebarWidth, borderRightWidth: 1, borderColor: theme.colors.border,
+      backgroundColor: theme.colors.surface1, padding: 8, gap: 8 }}>
       <Sidebar {...props} currentScreen={{ ...route, params: route.params ?? {} }}
         openPopover={() => { throw new Error('预览不支持弹出层'); }} />
+      <View style={{ height: 1, backgroundColor: theme.colors.border }} />
+      <SidebarView theme={theme} layout={props.layout}
+        active={{ workspace: workspaces[0]?.ref ?? null, agent: null }}
+        navigation={viewNavigation} dismiss={() => {}} />
     </View>}
     <View testID={route.screenId} style={{ flex: 1, minWidth: 0 }}>
-      <Screen {...props} params={route.params ?? {}} navigation={scenario === 'no-navigation' ? undefined : navigation} />
+      {Settings ? <Settings {...props} /> : Screen && <Screen {...props} params={route.params ?? {}}
+        navigation={scenario === 'no-navigation' ? undefined : navigation} />}
     </View>
   </View>;
+  if (!settingsMode) return content;
+  const showingSettings = route.screenId === 'disclosure';
+  return <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0,
+    backgroundColor: theme.colors.surface0 }}>
+    <div data-testid="preview-dev-bar" style={{ display: 'flex', alignItems: 'center', gap: 8,
+      padding: '4px 8px', backgroundColor: theme.colors.surface1, borderBottom: '1px solid ' + theme.colors.border,
+      color: theme.colors.foregroundMuted, fontFamily: 'system-ui', fontSize: 12 }}>
+      <span>开发预览</span>
+      <button data-testid="preview-toggle-route" onClick={() => openScreen({
+        screenId: showingSettings ? 'dashboard' : 'disclosure' })}
+        style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid ' + theme.colors.border,
+          backgroundColor: theme.colors.surface2, color: theme.colors.foreground, cursor: 'pointer' }}>
+        {showingSettings ? '打开团队看板' : '返回设置页'}
+      </button>
+    </div>
+    <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>{content}</div>
+  </div>;
 }
 const root = createRoot(document.querySelector<HTMLDivElement>('#root') as HTMLDivElement);
 root.render(<Preview />);

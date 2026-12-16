@@ -31,6 +31,14 @@ export function workspaceStatus({ indicator }: PluginWorkspaceSnapshot, colors: 
   return { text: indicators[indicator], color: tones[indicator] };
 }
 
+export function hostStatusLabel(status: string | undefined) {
+  if (status === "online") return "在线";
+  if (status === "connecting") return "连接中";
+  if (status === "offline") return "离线";
+  if (status === "error") return "连接出错";
+  return "";
+}
+
 export function relativeTime(value: string, now: number) {
   const minutes = Math.floor((now - Date.parse(value)) / 60000);
   if (!Number.isFinite(minutes)) return "—";
