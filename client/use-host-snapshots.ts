@@ -2,6 +2,9 @@ import { useAgent, useAgents, useWorkspace, useWorkspaces } from "@getpaseo/plug
 import type { AgentRef, WorkspaceRef } from "@getpaseo/plugin/client";
 import { createElement, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "../shared/types";
+import { enrichAgents } from "../shared/activity";
+import type { HostSummary } from "../shared/visibility";
+import { useActivity } from "./use-activity";
 
 function snapshotStore<T>() {
   const values = new Map<string, T | null>();
@@ -49,15 +52,16 @@ function WorkspaceProbe({ item, store }: { item: WorkspaceRef; store: Store<Plug
   return null;
 }
 
-/** Live snapshots for every configured host, without any host-bound RPC. */
-export function useHostSnapshots(hostIds: readonly string[]) {
-  const scope = hostIds.join("\u0000");
+export function useHostSnapshots(hosts: readonly HostSummary[]) {
+  const activity = useActivity(hosts);
+  const scope = hosts.map(host => host.serverId).join("\u0000");
   const query = useMemo(() => ({ hosts: scope ? scope.split("\u0000") : [] }), [scope]);
   const agentRefs: readonly AgentRef[] = useAgents(query);
   const workspaceRefs: readonly WorkspaceRef[] = useWorkspaces(query);
   const agentStore = useMemo(() => snapshotStore<PluginAgentSnapshot>(), [scope]);
   const workspaceStore = useMemo(() => snapshotStore<PluginWorkspaceSnapshot>(), [scope]);
-  const agents = useSyncExternalStore(agentStore.subscribe, agentStore.getSnapshot);
+  const raw = useSyncExternalStore(agentStore.subscribe, agentStore.getSnapshot);
+  const agents = useMemo(() => enrichAgents(raw, activity), [raw, activity]);
   const workspaces = useSyncExternalStore(workspaceStore.subscribe, workspaceStore.getSnapshot);
   const probes = useMemo(() => [
     ...agentRefs.map(item => createElement(AgentProbe, { key: `agent:${item.key}`, item, store: agentStore })),

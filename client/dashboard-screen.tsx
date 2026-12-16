@@ -3,6 +3,7 @@ import { useHosts, useSettings } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
+import { subtreeActivity } from "../shared/activity";
 import type { DisclosureDefaults } from "../shared/disclosure";
 import { projectReadings } from "../shared/project-usage";
 import { disclosureDefaults, disclosureSettings } from "../shared/settings";
@@ -12,7 +13,8 @@ import { toReadings } from "../shared/usage";
 import type { HostSummary } from "../shared/visibility";
 import { AgentDetail, Button, Status } from "./agent-detail";
 import { ProfilesView } from "./profiles-view";
-import { agentStatus, chips, defaultFilter, hostStatusLabel, labels, relativeTime, workspaceStatus } from "./status";
+import { agentStatus, chips, defaultFilter, hostStatusLabel, labels, markStatus, relativeTime, workspaceStatus } from "./status";
+import { StatusGlyph } from "./status-glyph";
 import { teamRows } from "./team-rows";
 import { formatUsage } from "./usage-format";
 import { useDisclosure } from "./use-disclosure";
@@ -41,6 +43,8 @@ function ProjectHeading({ theme, project, inline, compact, usage, expanded, onPr
   const { colors, fontSize } = theme;
   const caption = { fontSize: fontSize?.sm ?? 12, color: colors.foregroundMuted };
   const readings = usage ? projectReadings(project, usage.results) : undefined;
+  const mark = expanded ? undefined : subtreeActivity(project).mark;
+  const summary = mark && markStatus(mark, colors);
   const { known, of } = readings ?? { known: 0, of: 0 };
   const partial = !!usage && !usage.loading && known > 0 && known < of;
   const values = !usage || usage.loading ? loadingValues : formatUsage(readings!);
@@ -50,6 +54,7 @@ function ProjectHeading({ theme, project, inline, compact, usage, expanded, onPr
   return (
     <View accessibilityRole="header">
       <Button theme={theme} accessibilityLabel={`${project.label}，项目汇总，${label}`}
+        accessibilityHint={summary && `项目内会话状态：${summary.text}`}
         accessibilityState={{ expanded }} aria-expanded={expanded} onPress={onPress}
         style={[inline && row, { paddingLeft: 12, paddingRight: compact ? 8 : 40, paddingVertical: 8,
           gap: 8, backgroundColor: colors.surface2, borderRadius: 0 }]}>
@@ -59,6 +64,7 @@ function ProjectHeading({ theme, project, inline, compact, usage, expanded, onPr
           <Text numberOfLines={1} style={{ flex: 1, fontSize: fontSize?.base ?? 14, fontWeight: "600", color: colors.foreground }}>
             {project.label}
           </Text>
+          {summary && <StatusGlyph value={summary} />}
         </View>
         <View style={[row, { justifyContent: "flex-end", flexWrap: "wrap", gap: 8 }]}>
           {!usage ? <Text style={caption}>{switchHost}</Text>

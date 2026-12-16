@@ -1,4 +1,7 @@
-import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "./types";
+import { promoteRoots, urgentMark } from "./activity.ts";
+import { ownMark } from "./filter.ts";
+import { sessionKey } from "./pins.ts";
+import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, StatusMark } from "./types";
 
 export interface HostSummary {
   readonly serverId: string;
@@ -67,6 +70,7 @@ export interface SidebarAgentRow {
   children: SidebarRow[];
   /** Sessions nested under this row, at any depth. */
   count: number;
+  descendantMark?: StatusMark;
 }
 export interface SidebarWorkspaceRow {
   kind: "workspace";
@@ -84,6 +88,7 @@ export interface SidebarProject {
   /** Visible workspaces of this project, hidden subagent folders excluded. */
   workspaces: number;
   rows: SidebarRow[];
+  mark?: StatusMark;
 }
 export interface SidebarHost {
   id: string;
@@ -93,9 +98,13 @@ export interface SidebarHost {
   projects: SidebarProject[];
 }
 
-function countRows(row: SidebarRow): number {
-  row.count = row.children.reduce((sum, child) => sum + 1 + countRows(child), 0);
-  return row.count;
+function summarize(row: SidebarRow): StatusMark | undefined {
+  if (row.kind === "workspace") return;
+  for (const child of row.children) {
+    row.descendantMark = urgentMark(row.descendantMark, summarize(child));
+    row.count += 1 + child.count;
+  }
+  return urgentMark(row.descendantMark, ownMark(row.agent));
 }
 
 /**
@@ -107,6 +116,7 @@ export function sidebarHosts(
   hosts: readonly HostSummary[],
   workspaces: readonly PluginWorkspaceSnapshot[],
   agents: readonly PluginAgentSnapshot[],
+  pins: ReadonlySet<string> = new Set(),
 ): SidebarHost[] {
   return hosts.map(host => {
     const hostWorkspaces = workspaces.filter(ws => ws.hostId === host.serverId);
@@ -163,7 +173,6 @@ export function sidebarHosts(
     for (const ws of visible) {
       if (!occupied.has(ws.id)) roots.push({ kind: "workspace", ws, children: [], count: 0 });
     }
-    for (const row of roots) countRows(row);
 
     const projects = new Map<string, SidebarProject>();
     for (const row of roots) {
@@ -178,8 +187,16 @@ export function sidebarHosts(
         projects.set(id, project);
       }
       project.rows.push(row);
+      project.mark = urgentMark(project.mark, summarize(row));
     }
     for (const project of projects.values()) {
+      const pinned: SidebarRow[] = [];
+      const remaining: SidebarRow[] = [];
+      for (const row of project.rows) {
+        if (row.kind === "agent" && pins.has(sessionKey(row.agent))) pinned.push(row);
+        else remaining.push(row);
+      }
+      project.rows = [...pinned, ...promoteRoots(remaining)];
       project.workspaces = visible.filter(ws => ws.projectId === project.id).length;
     }
     return {

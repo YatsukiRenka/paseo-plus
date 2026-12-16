@@ -794,6 +794,146 @@ async function check(page, url) {
   await sidebarSession('子代理草稿').waitFor();
   await shot('hosts-wide-dark');
 
+  // 活动状态与会话树共享同一份分页目录，侧栏操作只写入预览数据。
+  {
+    const sessions = page.locator('[aria-label^="侧栏会话："]');
+    const boardRows = dashboard.locator('[aria-selected][aria-label]');
+    const titles = rows => rows.evaluateAll(nodes => nodes.map(node =>
+      node.getAttribute('aria-label').replace(/^侧栏会话：/, '').split('，')[0]));
+    const button = name => page.getByRole('button', { name, exact: true });
+    const leading = ['布局设计', '图例审查', '地图校对', '瓦片加载', '草稿同步', '素材整理'];
+    async function checkOrder(expected) {
+      for (const rows of [sessions, boardRows]) {
+        assert.deepEqual((await titles(rows)).slice(0, expected.length), expected);
+      }
+    }
+    async function checkStatus(name, status, glyph) {
+      for (const item of [sidebarSession(name), row(name)]) {
+        const mark = item.locator(`[aria-label="${status}"]`);
+        await mark.locator(glyph).waitFor();
+        assert.ok((await item.getAttribute('aria-label')).includes(`${name}，${status}`));
+      }
+    }
+    for (const theme of ['light', 'dark']) {
+      await open(wide, theme, 'activity');
+      await checkStatus('布局设计', '等待中', '.lucide-hourglass');
+      await checkStatus('草稿同步', '等待中', '.lucide-hourglass');
+      await checkStatus('地图校对', '空闲', ':scope > div');
+      await checkStatus('瓦片加载', '运行中', '[role="progressbar"]');
+      await checkStatus('目录授权', '待授权', '.lucide-triangle-alert');
+      await checkStatus('导出预览', '出错', '.lucide-circle-x');
+      await checkStatus('归档校对', '已关闭', '.lucide-circle-minus');
+      const dot = (name, status) => sidebarSession(name).locator(`[aria-label="${status}"] > div`)
+        .evaluate(el => getComputedStyle(el).backgroundColor);
+      assert.notEqual(await dot('地图校对', '空闲'), await dot('标注检查', '待查看'));
+      await checkOrder(leading);
+      await shot(`activity-status-${theme}`);
+      await chip('等待中', 2).click();
+      await row('地图校对').waitFor({ state: 'hidden' });
+      assert.deepEqual(await titles(boardRows), ['布局设计', '草稿同步']);
+      await chip('全部', 10).click();
+      await row('布局设计').click();
+      for (const name of ['布局设计', '地图校对']) {
+        await button(`${name}的1个子会话，已展开`).click();
+        await button(`收起 ${name} 的子智能体`).click();
+      }
+      await checkOrder(['布局设计', '地图校对', '草稿同步', '素材整理']);
+      await page.getByTestId('toggle-activity').click();
+      await checkStatus('布局设计', '空闲', ':scope > div');
+      await chip('等待中', 1).waitFor();
+      await checkOrder(['地图校对', '草稿同步', '素材整理', '布局设计']);
+      assert.equal(await row('布局设计').getAttribute('aria-selected'), 'true');
+      for (const name of ['布局设计', '地图校对']) {
+        await button(`${name}的1个子会话，已折叠`).click();
+        await button(`展开 ${name} 的子智能体`).click();
+      }
+      await checkOrder(['地图校对', '瓦片加载', '草稿同步', '素材整理', '布局设计', '图例审查']);
+    }
+
+    await open(compact, 'dark', 'activity');
+    await row('布局设计').locator('.lucide-hourglass').waitFor();
+    await chip('等待中', 2).waitFor();
+    await shot('activity-compact-dark');
+
+    await open(wide, 'light', 'activity');
+    const quiet = sidebarSession('素材整理');
+    const prompt = page.getByTestId('sidebar-archive-confirm');
+    const archiveCalls = () => page.evaluate(() => window.preview.archiveCalls);
+    const calls = [{ serverId: 'preview', agentId: 'quiet' }];
+    const original = await titles(sessions);
+    const workspaces = page.locator('[aria-label^="侧栏工作区："], [aria-label*=" 个工作区，"]');
+    const workspaceLabels = () => workspaces.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')));
+    const before = await workspaceLabels();
+    await quiet.press('p');
+    await button('取消置顶会话树：素材整理').waitFor();
+    assert.equal((await titles(sessions))[0], '素材整理');
+    await quiet.press('p');
+    await button('置顶会话树：素材整理').waitFor();
+    assert.deepEqual(await titles(sessions), original);
+    await search.pressSequentially('pa');
+    assert.equal(await search.inputValue(), 'pa');
+    assert.equal(await prompt.count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.preview.settingsSnapshot('sidebar-pins').values.roots), []);
+    await search.fill('');
+    await row('素材整理').waitFor();
+
+    const pin = button('置顶会话树：地图校对');
+    const opacity = action => action.evaluate(el => getComputedStyle(el.parentElement).opacity);
+    assert.equal(await opacity(pin), '0');
+    await sidebarSession('地图校对').hover();
+    assert.equal(await opacity(pin), '1');
+    await shot('activity-hover-pin');
+    await pin.click();
+    await sidebarSession('地图校对').hover();
+    await button('取消置顶会话树：地图校对').waitFor();
+    assert.deepEqual((await titles(sessions)).slice(0, 3), ['地图校对', '瓦片加载', '布局设计']);
+    assert.equal(await button('置顶会话树：瓦片加载').count(), 0);
+    await button('取消置顶会话树：地图校对').click();
+    await pin.waitFor();
+    await checkOrder(leading);
+    assert.deepEqual(await page.evaluate(() => window.preview.visits), []);
+
+    for (const name of ['布局设计', '地图校对', '瓦片加载', '草稿同步', '目录授权']) {
+      assert.ok(await button(`归档会话：${name}`).isDisabled(), name);
+      await sidebarSession(name).press('a');
+      assert.equal(await prompt.count(), 0, name);
+    }
+    await quiet.press('a');
+    await prompt.waitFor();
+    assert.match(await prompt.getByRole('alert').innerText(), /归档「素材整理」？\s*主机：演示主机（preview）/);
+    assert.deepEqual(await archiveCalls(), []);
+    await shot('activity-archive-confirm');
+    await prompt.getByRole('button', { name: '取消', exact: true }).click();
+    await prompt.waitFor({ state: 'hidden' });
+    assert.deepEqual(await archiveCalls(), []);
+    assert.deepEqual(await titles(sessions), original);
+    await quiet.hover();
+    const archive = button('归档会话：素材整理');
+    assert.equal(await opacity(archive), '1');
+    await archive.click();
+    const confirm = prompt.getByRole('button', { name: '确认归档', exact: true });
+    await confirm.waitFor();
+    assert.deepEqual(await archiveCalls(), []);
+    await confirm.click();
+    await quiet.waitFor({ state: 'hidden' });
+    await row('素材整理').waitFor({ state: 'hidden' });
+    assert.deepEqual(await archiveCalls(), calls);
+    for (const rows of [sessions, boardRows]) {
+      assert.deepEqual(await titles(rows), original.filter(name => name !== '素材整理'));
+    }
+    assert.deepEqual(await workspaceLabels(), before);
+    assert.deepEqual(await page.evaluate(() => window.preview.visits), []);
+
+    await open(wide, 'dark', 'activity&archiveError=1');
+    await quiet.press('a');
+    await confirm.click();
+    await text('归档「素材整理」失败：演示主机归档失败').waitFor();
+    assert.deepEqual(await archiveCalls(), calls);
+    assert.deepEqual(await titles(sessions), original);
+    await row('素材整理').waitFor();
+    assert.equal(await prompt.count(), 0);
+  }
+
   // 设置页场景：settings、settings-loading、settings-error、settings-invalid、settings-save-error。
   {
     const settingsSwitch = id => page.getByTestId(id);

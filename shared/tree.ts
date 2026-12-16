@@ -1,4 +1,5 @@
 import type { PluginProjectSnapshot } from "@getpaseo/plugin";
+import { promoteRoots } from "./activity.ts";
 import { makeSearch, profileName, statusKey } from "./filter.ts";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, TeamFilter, TreeNode } from "./types.ts";
 import { hiddenWorkspaceKeys, isHiddenWorkspace, type HostSummary } from "./visibility.ts";
@@ -125,6 +126,7 @@ export function buildTeamTree(
     if (node.kind === "workspace") {
       node.children.sort((a, b) => Number(b.kind === "agent") - Number(a.kind === "agent"));
     }
+    node.children = promoteRoots(node.children);
     return node.children.length > 0;
   }
   return [...projects.values()].filter(hasAgents);

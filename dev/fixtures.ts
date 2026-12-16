@@ -181,6 +181,21 @@ export const agents = scenario?.startsWith("stats") ? sessions : showRoles ? rol
   agent("helper", "后台索引", main, "running", 1),
 ];
 
+if (scenario === "activity") {
+  agents.splice(0, agents.length,
+    agent("quiet", "素材整理", main, "idle", 18),
+    agent("layout", "布局设计", main, "idle", 4, profiles[0]),
+    agent("audit", "图例审查", map, "running", 1, profiles[1], null, "layout"),
+    agent("map-owner", "地图校对", main, "idle", 9),
+    agent("tiles", "瓦片加载", map, "running", 3, profiles[0], null, "map-owner"),
+    agent("draft", "草稿同步", main, "idle", 5),
+    agent("access", "目录授权", main, "idle", 6),
+    agent("labels", "标注检查", main, "idle", 11, profiles[1], "finished"),
+    agent("export", "导出预览", main, "error", 14),
+    agent("archive", "归档校对", main, "closed", 86, profiles[2]),
+  );
+}
+
 if (scenario === "hosts") {
   const sub = { ...workspace("sub", "子代理草稿", "feat/sub", "guide", "running", main.id), parentAgent: ref("agent", "layout") };
   const empty = { ...workspace("empty", "子代理空目录", "feat/empty", "atlas", "done", main.id), parentAgent: ref("agent", "layout") };

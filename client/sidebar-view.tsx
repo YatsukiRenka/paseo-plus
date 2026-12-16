@@ -6,13 +6,17 @@ import {
   agentDisclosureKey, hostDisclosureKey, projectDisclosureKey, workspaceDisclosureKey,
 } from "../shared/disclosure";
 import { disclosureDefaults, disclosureSettings } from "../shared/settings";
+import { sessionKey } from "../shared/pins";
 import {
   sidebarHosts, workspaceKey, type HostSummary, type SidebarProject, type SidebarRow,
 } from "../shared/visibility";
 import { Button } from "./agent-detail";
-import { agentStatus, hostStatusLabel, workspaceStatus } from "./status";
+import { agentStatus, hostStatusLabel, markStatus, workspaceStatus } from "./status";
+import { StatusGlyph, type StatusValue } from "./status-glyph";
 import { useDisclosure } from "./use-disclosure";
 import { useHostSnapshots } from "./use-host-snapshots";
+import { useArchive, usePins } from "./use-sidebar-actions";
+import { alwaysShowActions, rowFocus, titleKeys } from "./web";
 
 const rowStyle = { flexDirection: "row", alignItems: "center" } as const;
 type Theme = PluginSidebarViewProps["theme"];
@@ -56,11 +60,15 @@ function Connectors({ depth, guides, last, colors }: {
 }
 
 /** A row frame: hover and selection tint the whole line, while only its parts stay buttons. */
-function RowFrame({ theme, active, children }: { theme: Theme; active: boolean; children: ReactNode }) {
+function RowFrame({ theme, active, children, actions, always }: {
+  theme: Theme; active: boolean; children: ReactNode; actions?: ReactNode; always?: boolean;
+}) {
   const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
   const { colors } = theme;
   return (
     <View
+      {...rowFocus(setFocused)}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
       style={{
@@ -69,18 +77,25 @@ function RowFrame({ theme, active, children }: { theme: Theme; active: boolean; 
       }}
     >
       {children}
+      {actions && (
+        <View style={{ ...rowStyle, flexShrink: 0, gap: 4, opacity: always || hovered || focused ? 1 : 0 }}>
+          {actions}
+        </View>
+      )}
     </View>
   );
 }
 
 /** The clickable part of a row: focus and press land here without nesting another button. */
-function RowButton({ theme, active, label, onPress, paddingLeft, children }: {
+function RowButton({ theme, active, label, onPress, paddingLeft, children, pin, archive }: {
   theme: Theme; active: boolean; label: string; onPress(): void; paddingLeft: number; children: ReactNode;
+  pin?(): void; archive?(): void;
 }) {
   const [focused, setFocused] = useState(false);
   const { colors } = theme;
   return (
     <Pressable
+      {...titleKeys(pin, archive)}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected: active }}
@@ -99,17 +114,9 @@ function RowButton({ theme, active, label, onPress, paddingLeft, children }: {
   );
 }
 
-function StatusDot({ color, hollow }: { color: string; hollow?: boolean }) {
-  return <View style={{
-    width: 6, height: 6, borderRadius: 3, flexShrink: 0,
-    backgroundColor: hollow ? "transparent" : color,
-    borderWidth: hollow ? 1 : 0, borderColor: color,
-  }} />;
-}
-
 /** The one fold on a row: how many sessions sit under it, and whether they are open. */
-function CountCapsule({ theme, label, count, open, onPress }: {
-  theme: Theme; label: string; count: number; open: boolean; onPress(): void;
+function CountCapsule({ theme, label, count, open, onPress, summary }: {
+  theme: Theme; label: string; count: number; open: boolean; onPress(): void; summary?: StatusValue;
 }) {
   const [hovered, setHovered] = useState(false);
   const { colors, fontSize } = theme;
@@ -117,6 +124,7 @@ function CountCapsule({ theme, label, count, open, onPress }: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint={summary && `子会话状态：${summary.text}`}
       accessibilityState={{ expanded: open }}
       aria-expanded={open}
       onPress={event => { event.stopPropagation(); onPress(); }}
@@ -127,6 +135,7 @@ function CountCapsule({ theme, label, count, open, onPress }: {
         backgroundColor: hovered ? colors.surface2 : colors.surface1,
       }}
     >
+      {summary && <StatusGlyph value={summary} />}
       <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.sm ?? 11 }}>{count}</Text>
       <Icon name={open ? "ChevronDown" : "ChevronRight"} size={10} color={colors.foregroundMuted} />
     </Pressable>
@@ -139,6 +148,7 @@ function ProjectHeader({ theme, project, expanded, onToggle, onNew }: {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const { colors, fontSize } = theme;
+  const summary = !expanded && project.mark ? markStatus(project.mark, colors) : undefined;
   return (
     <View style={{ ...rowStyle, minHeight: ROW_HEIGHT, borderRadius: 6, marginTop: 4, marginBottom: 2,
       backgroundColor: hovered ? colors.surface1 : "transparent" }}
@@ -146,6 +156,7 @@ function ProjectHeader({ theme, project, expanded, onToggle, onNew }: {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${project.label}，${project.workspaces} 个工作区，${expanded ? "已展开" : "已折叠"}`}
+        accessibilityHint={summary && `项目内会话状态：${summary.text}`}
         accessibilityState={{ expanded }}
         aria-expanded={expanded}
         onPress={onToggle}
@@ -157,6 +168,7 @@ function ProjectHeader({ theme, project, expanded, onToggle, onNew }: {
         <Chevron theme={theme} expanded={expanded} />
         <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: colors.foregroundMuted,
           fontSize: fontSize?.sm ?? 12, fontWeight: "600" }}>{project.label}</Text>
+        {summary && <StatusGlyph value={summary} />}
       </Pressable>
       {onNew && (
         <Pressable
@@ -189,10 +201,55 @@ function flatten(rows: readonly SidebarRow[], depth: number, guides: boolean[], 
   });
 }
 
-function SessionTree({ theme, project, collapsed, toggle, navigation, active, dismiss }: {
+function Shortcut({ theme, name, label, onPress, always }: {
+  theme: Theme; name: "Pin" | "PinOff" | "Archive"; label: string; onPress?: () => void; always: boolean;
+}) {
+  const size = always ? 32 : 24;
+  return (
+    <Button theme={theme} accessibilityLabel={label} disabled={!onPress} onPress={onPress}
+      style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
+      <Icon name={name} size={14} color={name === "PinOff" ? theme.colors.accent : theme.colors.foregroundMuted} />
+    </Button>
+  );
+}
+
+type Archive = ReturnType<typeof useArchive>;
+
+function focusCancel(button: View | null) {
+  button?.focus();
+}
+
+function ArchivePrompt({ theme, archive }: { theme: Theme; archive: Archive }) {
+  const { target, saving, cancel, confirm } = archive;
+  const { colors, fontSize } = theme;
+  if (!target) return null;
+  const { agent, host } = target;
+  const text = { color: colors.foreground, fontSize: fontSize?.base ?? 13 };
+  const button = { minHeight: 32, paddingHorizontal: 12, justifyContent: "center" } as const;
+  return (
+    <View testID="sidebar-archive-confirm" style={{ padding: 12, gap: 8, backgroundColor: colors.surface1 }}>
+      <Text accessibilityRole="alert" style={text}>
+        {`归档「${agent.title || agent.id}」？\n主机：${host}（${agent.hostId}）\n仅归档此会话并关闭其运行环境，不影响子会话或工作区。`}
+      </Text>
+      <View style={{ ...rowStyle, justifyContent: "flex-end", gap: 8 }}>
+        <Pressable ref={focusCancel} accessibilityRole="button" accessibilityLabel="取消"
+          disabled={saving} onPress={cancel} style={button}>
+          <Text style={text}>取消</Text>
+        </Pressable>
+        <Button theme={theme} accessibilityLabel="确认归档" disabled={saving} onPress={confirm}
+          style={[button, { backgroundColor: colors.surface2 }]}>
+          <Text style={[text, { color: colors.statusDanger }]}>{saving ? "归档中…" : "确认归档"}</Text>
+        </Button>
+      </View>
+    </View>
+  );
+}
+
+function SessionTree({ theme, project, collapsed, toggle, navigation, active, dismiss, pins, archive, always }: {
   theme: Theme; project: SidebarProject; collapsed: (key: string) => boolean;
   toggle(key: string): void; navigation: PluginSidebarViewProps["navigation"];
   active: PluginSidebarViewProps["active"]; dismiss(): void;
+  pins: ReturnType<typeof usePins>; archive: Archive; always: boolean;
 }) {
   const { colors, fontSize } = theme;
   const flat: FlatRow[] = [];
@@ -217,7 +274,7 @@ function SessionTree({ theme, project, collapsed, toggle, navigation, active, di
                 <Icon name="Folder" size={14} color={colors.foregroundMuted} />
                 <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: colors.foregroundMuted,
                   fontSize: fontSize?.base ?? 13, fontWeight: selected ? "600" : undefined }}>{name}</Text>
-                <StatusDot color={status.color} />
+                <StatusGlyph value={status} />
               </RowButton>
             </RowFrame>
           );
@@ -228,21 +285,30 @@ function SessionTree({ theme, project, collapsed, toggle, navigation, active, di
         const selected = !!active.agent && active.agent.id === agent.id && active.agent.hostId === agent.hostId;
         const key = agentDisclosureKey(agent.hostId, agent.id);
         const open = !collapsed(key);
+        const root = depth === 0;
+        const pinned = root && pins.pins.has(sessionKey(agent));
+        const pin = root && pins.canSave ? () => pins.toggle(agent) : undefined;
+        const request = archive.canArchive(agent) ? () => archive.request(agent) : undefined;
         return (
-          <RowFrame key={key} theme={theme} active={selected}>
-            <RowButton theme={theme} active={selected}
-              label={`侧栏会话：${name}，${status.text}${row.count ? `，${row.count} 个子会话` : ""}`}
+          <RowFrame key={key} theme={theme} active={selected} always={always} actions={<>
+            {root && <Shortcut theme={theme} name={pinned ? "PinOff" : "Pin"} always={always}
+              label={`${pinned ? "取消置顶" : "置顶"}会话树：${name}`} onPress={pin} />}
+            <Shortcut theme={theme} name="Archive" always={always} label={`归档会话：${name}`} onPress={request} />
+          </>}>
+            <RowButton theme={theme} active={selected} pin={pin} archive={request}
+              label={`侧栏会话：${name}，${status.text}${row.count ? `，${row.count} 个子会话` : ""}${pinned ? "，已置顶" : ""}`}
               onPress={() => { navigation.openAgent(agent.ref); dismiss(); }}
               paddingLeft={paddingLeft}>
               <Connectors depth={depth} guides={guides} last={last} colors={colors} />
-              <Icon name="Bot" size={14} color={selected ? colors.accent : colors.foregroundMuted} />
+              <Icon name={pinned ? "Pin" : "Bot"} size={14} color={selected || pinned ? colors.accent : colors.foregroundMuted} />
               <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: colors.foreground,
                 fontSize: fontSize?.base ?? 13, fontWeight: selected ? "600" : undefined,
                 opacity: agent.status === "closed" ? 0.6 : 1 }}>{name}</Text>
-              <StatusDot color={status.color} hollow={agent.status === "closed"} />
+              <StatusGlyph value={status} />
             </RowButton>
             {row.count > 0 && (
               <CountCapsule theme={theme} label={`${name}的${row.count}个子会话，${open ? "已展开" : "已折叠"}`}
+                summary={row.descendantMark && markStatus(row.descendantMark, colors)}
                 count={row.count} open={open} onPress={() => toggle(key)} />
             )}
           </RowFrame>
@@ -259,9 +325,11 @@ export function SidebarView(props: PluginSidebarViewProps) {
   const hosts = useMemo<HostSummary[]>(() => configured.map(host => ({
     serverId: host.serverId, label: host.label, status: host.status,
   })), [configured]);
-  const hostIds = useMemo(() => hosts.map(host => host.serverId), [hosts]);
-  const { agents, workspaces, probes, loading } = useHostSnapshots(hostIds);
-  const groups = useMemo(() => sidebarHosts(hosts, workspaces, agents), [hosts, workspaces, agents]);
+  const { agents, workspaces, probes, loading } = useHostSnapshots(hosts);
+  const pins = usePins();
+  const archive = useArchive(hosts, agents);
+  const always = alwaysShowActions(props.layout.compact);
+  const groups = useMemo(() => sidebarHosts(hosts, workspaces, agents, pins.pins), [hosts, workspaces, agents, pins.pins]);
   const settings = useSettings(disclosureSettings);
   const values = settings.status === "ready" ? settings.values : null;
   const defaults = useMemo(() => disclosureDefaults(values), [values]);
@@ -297,6 +365,7 @@ export function SidebarView(props: PluginSidebarViewProps) {
                       onNew={project.project ? () => navigation.openProject(project.project!) : undefined} />
                     {open && (
                       <SessionTree theme={theme} project={project} collapsed={collapsed} toggle={toggle}
+                        pins={pins} archive={archive} always={always}
                         navigation={navigation} active={active} dismiss={dismiss} />
                     )}
                   </View>
@@ -307,6 +376,16 @@ export function SidebarView(props: PluginSidebarViewProps) {
         })}
         {!loading && !groups.length && <Text style={[meta, { padding: 12 }]}>暂无已连接主机。</Text>}
       </ScrollView>
+      {pins.error && <Text accessibilityRole="alert" style={[meta, { padding: 8, color: colors.statusDanger }]}>
+        置顶设置失败：{pins.error}
+      </Text>}
+      {!!archive.error && <Text accessibilityRole="alert" style={[meta, { padding: 8, color: colors.statusDanger }]}>
+        {archive.error}
+      </Text>}
+      <ArchivePrompt theme={theme} archive={archive} />
+      {!archive.target && props.layout.platform === "web" && (
+        <Text style={[meta, { padding: 8 }]}>聚焦标题后，P 切换整树置顶（仅主会话），A 打开归档确认。</Text>
+      )}
     </View>
   );
 }

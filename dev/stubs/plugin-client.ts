@@ -105,6 +105,70 @@ export const useAgent = available ? entity(agents) : undefined;
 export const useWorkspace = available ? entity(workspaces) : undefined;
 export const useHosts = () => hosts;
 
+let waiting = true;
+function directoryAgent(id: string) {
+  const active = scenario === 'activity';
+  return {
+    id, pendingPermissions: active && id === 'access' ? [{}] : [],
+    waitingOn: active && ((id === 'layout' && waiting) || id === 'draft') ? 1 : 0,
+    backgroundWork: { count: active && id === 'layout' ? 1 : 0 },
+  };
+}
+
+type DirectoryAgent = ReturnType<typeof directoryAgent>;
+type DirectoryObserver = {
+  snapshot(page: { entries: { agent: DirectoryAgent }[]; pageInfo: { nextCursor: string | null } }): void;
+  update(message: { type: 'agent_update'; payload: { kind: 'upsert'; agent: DirectoryAgent } }): void;
+};
+const directories = new Map<DirectoryObserver, string>();
+export const archiveCalls: { serverId: string; agentId: string }[] = [];
+const params = new URLSearchParams(location.search);
+export function getPaseoClient(hostId: string) {
+  return { agents: {
+    ref(agentId: string) {
+      return { async archive() {
+        archiveCalls.push({ serverId: hostId, agentId });
+        if (params.has('archiveError')) throw new Error('演示主机归档失败');
+        const index = agents.findIndex(agent => agent.hostId === hostId && agent.id === agentId);
+        if (index < 0) throw new Error('演示会话不存在');
+        agents.splice(index, 1);
+        listeners.forEach(listener => listener());
+      } };
+    },
+    async list({ signal, page, subscribe }: { signal: AbortSignal; page?: { cursor: string }; subscribe?: object }) {
+      signal.throwIfAborted();
+      const items = agents.filter(agent => agent.hostId === hostId);
+      const start = Number(page?.cursor ?? 0);
+      const end = scenario === 'activity' ? start + 4 : items.length;
+      const result = {
+        entries: items.slice(start, end).map(item => ({ agent: directoryAgent(item.id) })),
+        pageInfo: { nextCursor: end < items.length ? String(end) : null },
+      };
+      if (!subscribe) return result;
+      let observer: DirectoryObserver;
+      return { ...result, subscription: {
+        subscribe(value: DirectoryObserver) {
+          observer = value;
+          directories.set(observer, hostId);
+          observer.snapshot(result);
+        },
+        async release() { directories.delete(observer); },
+      } };
+    },
+  } };
+}
+
+export function toggleActivity() {
+  waiting = !waiting;
+  const index = agents.findIndex(agent => agent.id === 'audit');
+  if (index >= 0) agents[index] = { ...agents[index], status: waiting ? 'running' : 'idle' };
+  listeners.forEach(listener => listener());
+  directories.forEach((hostId, observer) => {
+    if (hostId === host.id) observer.update({ type: 'agent_update',
+      payload: { kind: 'upsert', agent: directoryAgent('layout') } });
+  });
+}
+
 type Observer = { snapshot: () => void; update: () => void };
 const observers = new Set<Observer>();
 let failed = scenario === 'profiles-error';
@@ -152,15 +216,19 @@ type SettingsSnapshot =
 
 let settingsFailed = scenario === 'settings-error';
 const settingsStores = new Map<string, ReturnType<typeof createSettingsStore>>();
+export function settingsSnapshot(id: string) {
+  return settingsStores.get(id)?.getSnapshot();
+}
 
 function createSettingsStore(definition: SettingsDefinition) {
   function initial(): SettingsSnapshot {
-    if (scenario === 'settings-loading') return { status: 'loading', saving: false, saveError: null };
-    if (settingsFailed) return { status: 'error', error: '演示主机暂时无法读取折叠设置。', saving: false, saveError: null };
-    if (scenario === 'settings-invalid') {
+    const disclosure = definition.id === 'disclosure';
+    if (disclosure && scenario === 'settings-loading') return { status: 'loading', saving: false, saveError: null };
+    if (disclosure && settingsFailed) return { status: 'error', error: '演示主机暂时无法读取折叠设置。', saving: false, saveError: null };
+    if (disclosure && scenario === 'settings-invalid') {
       return { status: 'invalid', error: '已保存的文档不是可识别的折叠设置。', revision: 'invalid-1', saving: false, saveError: null };
     }
-    const saved = definition.id === 'disclosure' ? savedDisclosureSettings : null;
+    const saved = disclosure ? savedDisclosureSettings : null;
     const values = definition.schema.parse(saved ?? {}) as SettingsValues;
     return { status: 'ready', values, revision: '1', saving: false, saveError: null };
   }
@@ -179,8 +247,9 @@ function createSettingsStore(definition: SettingsDefinition) {
   }
   async function save(values: unknown, revision: string) {
     if (snapshot.status !== 'ready' || snapshot.saving) return false;
-    if (scenario === 'settings-save-error') {
-      snapshot = { ...snapshot, saveError: '无法保存折叠设置，请检查主机连接。' };
+    if (definition.id === 'sidebar-pins' ? params.has('pinError') : scenario === 'settings-save-error') {
+      const name = definition.id === 'sidebar-pins' ? '置顶' : '折叠';
+      snapshot = { ...snapshot, saveError: `无法保存${name}设置，请检查主机连接。` };
       emit();
       return false;
     }

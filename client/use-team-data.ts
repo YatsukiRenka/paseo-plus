@@ -9,8 +9,7 @@ import { useInferredProfiles } from "./use-inferred-profiles";
 import { useProfiles } from "./use-profiles";
 
 export function useTeamData(hosts: readonly HostSummary[], selectedHostId: string, filter: TeamFilter) {
-  const hostIds = useMemo(() => hosts.map(host => host.serverId), [hosts]);
-  const { agents, workspaces, probes, loading } = useHostSnapshots(hostIds);
+  const { agents, workspaces, probes, loading } = useHostSnapshots(hosts);
 
   // Profiles and inference RPCs reach only the plugin host, never another configured host.
   const profiles = useProfiles();

@@ -1,11 +1,11 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { statusKey } from "../shared/filter";
-import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, TeamFilter } from "../shared/types";
+import { ownMark } from "../shared/filter";
+import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, StatusMark, TeamFilter } from "../shared/types";
 
 export const defaultFilter: TeamFilter = { query: "", status: "all", showBackground: false };
-export const chips = ["all", "running", "attention", "idle", "error", "closed"] as const;
+export const chips = ["all", "running", "waiting", "attention", "idle", "error", "closed"] as const;
 export const labels = {
-  all: "全部", running: "运行中", attention: "待处理", idle: "空闲", error: "出错", closed: "已关闭", initializing: "启动中",
+  all: "全部", running: "运行中", waiting: "等待中", attention: "待处理", idle: "空闲", error: "出错", closed: "已关闭", initializing: "启动中",
 };
 
 const indicators = {
@@ -14,21 +14,24 @@ const indicators = {
 
 type Colors = PluginScreenProps["theme"]["colors"];
 
+export function markStatus(mark: StatusMark, colors: Colors) {
+  const text = mark === "permission" ? "待授权" : mark === "attention" ? "待查看" : labels[mark];
+  const tones = {
+    running: "#3082e8", initializing: "#3082e8", attention: "#119653",
+    permission: colors.statusWarning, error: colors.statusDanger,
+    idle: colors.foregroundMuted, closed: colors.foregroundMuted, waiting: colors.foregroundMuted,
+  };
+  return { mark, text, color: tones[mark] };
+}
+
 export function agentStatus(agent: PluginAgentSnapshot, colors: Colors) {
-  const key = statusKey(agent);
-  if (key === "attention") {
-    return { text: agent.attentionReason === "permission" ? "待授权" : "待查看", color: colors.statusWarning };
-  }
-  const color = key === "running" ? colors.statusSuccess : key === "error" ? colors.statusDanger : colors.foregroundMuted;
-  return { text: labels[key], color };
+  return markStatus(ownMark(agent), colors);
 }
 
 export function workspaceStatus({ indicator }: PluginWorkspaceSnapshot, colors: Colors) {
-  const tones = {
-    running: colors.statusSuccess, failed: colors.statusDanger, needs_input: colors.statusWarning,
-    attention: colors.statusWarning, waiting: colors.foregroundMuted, done: colors.foregroundMuted,
-  };
-  return { text: indicators[indicator], color: tones[indicator] };
+  const marks = { running: "running", failed: "error", needs_input: "permission",
+    attention: "attention", waiting: "waiting", done: "idle" } as const;
+  return { ...markStatus(marks[indicator], colors), text: indicators[indicator] };
 }
 
 export function hostStatusLabel(status: string | undefined) {

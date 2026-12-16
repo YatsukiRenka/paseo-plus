@@ -7,7 +7,7 @@ import type { PluginClientContext, PluginComposerPillItemContribution, PluginScr
 import contribute from '../index.client';
 import { host, hosts, otherHost, scenario, sessions, theme, workspaces } from './fixtures';
 import { appendSession, finishInitialization, finishLayout, reconnect, recover, renameProfile, renameProfileOffline,
-  RpcHost, usage } from './stubs/plugin-client';
+  archiveCalls, RpcHost, settingsSnapshot, toggleActivity, usage } from './stubs/plugin-client';
 
 const screens = new Map<string, PluginScreenContribution>();
 const settingsScreens = new Map<string, PluginSettingsScreenContribution>();
@@ -44,7 +44,8 @@ const navigation: PluginHostNavigationActions = {
   openAgent(input: Parameters<PluginHostNavigationActions['openAgent']>[0]) { visits.push(input); },
   openWorkspace(input: Parameters<PluginHostNavigationActions['openWorkspace']>[0]) { visits.push(input); },
 };
-Object.assign(window, { preview: { visits, usage, appendSession, finishInitialization, finishLayout, reconnect, recover, renameProfile, renameProfileOffline } });
+Object.assign(window, { preview: { visits, archiveCalls, settingsSnapshot, usage, appendSession, finishInitialization,
+  finishLayout, toggleActivity, reconnect, recover, renameProfile, renameProfileOffline } });
 
 function ComposerPane({ initialHost, compact, openScreen }: {
   initialHost: typeof host; compact: boolean; openScreen: (input: PluginOpenScreenInput) => void;
@@ -118,7 +119,7 @@ function Preview() {
   const Screen = screen?.Component;
   const Sidebar = sidebar.Component;
   const SidebarView = sidebarView.Component;
-  const showSidebar = (scenario === 'sidebar' || scenario === 'hosts' ||
+  const showSidebar = (scenario === 'sidebar' || scenario === 'hosts' || scenario === 'activity' ||
     (settingsMode && route.screenId !== 'disclosure')) && !props.layout.compact;
   const sidebarWidth = scenario === 'hosts' ? 296 : 320;
   const content = <View style={{ flex: 1, flexDirection: 'row', backgroundColor: theme.colors.surface0 }}>
@@ -135,6 +136,10 @@ function Preview() {
       {Settings ? <Settings {...props} /> : Screen && <Screen {...props} params={route.params ?? {}}
         navigation={scenario === 'no-navigation' ? undefined : navigation} />}
     </View>
+  </View>;
+  if (scenario === 'activity') return <View style={{ flex: 1 }}>
+    <button data-testid="toggle-activity" onClick={toggleActivity}>切换布局设计等待状态</button>
+    {content}
   </View>;
   if (!settingsMode) return content;
   const showingSettings = route.screenId === 'disclosure';

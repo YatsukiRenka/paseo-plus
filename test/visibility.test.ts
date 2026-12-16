@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { archiveTargets } from "../client/archive-target.ts";
 import { teamRows } from "../client/team-rows.ts";
+import { ownMark } from "../shared/filter.ts";
+import { pinSettings } from "../shared/pin-settings.ts";
+import { sessionKey, togglePin } from "../shared/pins.ts";
+import { disclosureSettings } from "../shared/settings.ts";
 import { buildHostsTree, buildTeamTree, selectedAgent } from "../shared/tree.ts";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, TeamFilter, TreeNode } from "../shared/types.ts";
 import { agentParentId, hiddenWorkspaceKeys, isHiddenWorkspace, sidebarHosts, type SidebarRow } from "../shared/visibility.ts";
@@ -20,7 +25,7 @@ function ws(id: string, hostId = "h1", extra: Partial<PluginWorkspaceSnapshot> =
 function agent(id: string, workspaceId: string, hostId = "h1", extra: Partial<PluginAgentSnapshot> = {}): PluginAgentSnapshot {
   return {
     id, hostId, workspaceId, ref: ref("agent", hostId, id), title: id, status: "idle",
-    parentAgentId: null, parentAgent: null, background: false, metadata: {}, ...extra,
+    parentAgentId: null, parentAgent: null, background: false, backgroundWork: { count: 0 }, metadata: {}, ...extra,
   } as PluginAgentSnapshot;
 }
 function flatten(nodes: TreeNode[]): TreeNode[] {
@@ -277,4 +282,116 @@ test("后台辅助会话不出现在侧栏，其前台子会话上移到可见�
   ];
   const [host] = sidebarHosts([{ serverId: "h1", label: "一" }], [main], agents);
   assert.deepEqual(sidebarIds(host.projects[0].rows), ["a:visible", "a:child"]);
+});
+
+test("折叠的活动树整体上浮，按整树最近时间稳定排序，安静后回到原位", () => {
+  const hosts = [{ serverId: "h1", label: "一" }];
+  const spaces = [ws("main")];
+  const agents = [
+    agent("quiet", "main"),
+    agent("waiting", "main", "h1", { activity: "waiting", lastActivityAt: "2026-01-02" }),
+    agent("other", "main"),
+    agent("parent", "main", "h1", { lastActivityAt: "2026-01-01" }),
+    agent("first", "main", "h1", { parentAgentId: "parent" }),
+    agent("second", "main", "h1", { parentAgentId: "parent", status: "running", lastActivityAt: "2026-01-03" }),
+    agent("start", "main", "h1", { status: "initializing", lastActivityAt: "2026-01-02" }),
+  ];
+  const project = sidebarHosts(hosts, spaces, agents)[0].projects[0];
+  const expected = ["parent", "first", "second", "waiting", "start", "quiet", "other"];
+  assert.deepEqual(sidebarIds(project.rows), expected.map(id => "a:" + id));
+  const root = project.rows[0];
+  assert.ok(root.kind === "agent");
+  assert.equal(ownMark(root.agent), "idle");
+  assert.equal(root.descendantMark, "running");
+  assert.equal(root.count, 2);
+  assert.equal(project.mark, "running");
+  const tree = buildHostsTree(hosts, spaces, agents, filter);
+  const folded = teamRows(tree, () => true);
+  assert.deepEqual(folded.agentIds, expected);
+  assert.equal(selectedAgent(folded.visible, agents, { id: "second", hostId: "h1" }, filter)?.id, "second");
+  const matches = buildHostsTree(hosts, spaces, agents, { ...filter, status: "waiting" });
+  assert.deepEqual(teamRows(matches, () => false).agentIds, ["waiting"]);
+  const quiet = agents.map(item => ({ ...item, activity: undefined, status: "idle" as const }));
+  assert.deepEqual(sidebarIds(sidebarHosts(hosts, spaces, quiet)[0].projects[0].rows), agents.map(item => "a:" + item.id));
+  assert.deepEqual(teamRows(buildHostsTree(hosts, spaces, quiet, filter), () => true).agentIds, agents.map(item => item.id));
+});
+
+test("深层授权优先显示在子会话和项目摘要，等待状态只属于发起等待的父会话", () => {
+  const agents = [
+    agent("parent", "main", "h1", { activity: "waiting" }),
+    agent("child", "main", "h1", { parentAgentId: "parent", status: "running" }),
+    agent("leaf", "main", "h1", { parentAgentId: "child", activity: "permission" }),
+  ];
+  const project = sidebarHosts([{ serverId: "h1", label: "一" }], [ws("main")], agents)[0].projects[0];
+  const root = project.rows[0];
+  assert.ok(root.kind === "agent");
+  assert.equal(root.descendantMark, "permission");
+  assert.equal(project.mark, "permission");
+  assert.deepEqual(agents.map(ownMark), ["waiting", "running", "permission"]);
+});
+
+test("置顶文档按设备独立保存，默认无置顶，切换两次恢复空集", () => {
+  assert.notEqual(pinSettings.id, disclosureSettings.id);
+  assert.equal(pinSettings.scope, "device");
+  assert.deepEqual(pinSettings.schema.parse({}), { roots: [] });
+  assert.throws(() => pinSettings.schema.parse({ roots: [null] }));
+  const key = sessionKey(agent("a", "main"));
+  const first = togglePin(new Set(), key);
+  assert.deepEqual(first, [key]);
+  assert.deepEqual(togglePin(new Set(first), key), []);
+});
+
+test("置顶整树排在活动树前，保留项目、子级和静态顺序，跨主机同 ID 独立", () => {
+  const hosts = [{ serverId: "h1", label: "一" }, { serverId: "h2", label: "二" }];
+  const spaces = [ws("main"), ws("other", "h1", { projectId: "q" }), ws("main", "h2")];
+  const root = agent("root", "main");
+  const agents = [
+    agent("first", "main"), agent("active", "main", "h1", { status: "running" }),
+    agent("last", "main"), root, agent("c1", "other", "h1", { parentAgentId: "root" }),
+    agent("c2", "main", "h1", { parentAgentId: "root", activity: "permission" }),
+    agent("other", "other"), agent("first", "main", "h2"), agent("root", "main", "h2"),
+  ];
+  const key = sessionKey(root);
+  const pins = new Set([key, key, sessionKey(agents[4]), "stale"]);
+  const [one, two] = sidebarHosts(hosts, spaces, agents, pins);
+  const rows = one.projects[0].rows;
+  assert.deepEqual(sidebarIds(rows), ["a:root", "a:c1", "a:c2", "a:active", "a:first", "a:last"]);
+  assert.ok(rows[0].kind === "agent");
+  assert.equal(rows[0].count, 2);
+  assert.equal(rows[0].descendantMark, "permission");
+  assert.deepEqual(sidebarIds(one.projects[1].rows), ["a:other"]);
+  assert.deepEqual(sidebarIds(two.projects[0].rows), ["a:first", "a:root"]);
+  const unpinned = sidebarHosts(hosts, spaces, agents, new Set(togglePin(pins, key)));
+  assert.deepEqual(sidebarIds(unpinned[0].projects[0].rows), ["a:active", "a:first", "a:last", "a:root", "a:c1", "a:c2"]);
+});
+
+test("归档按主机和会话定位，重排不串行，子会话只选自身，断线或目标变化禁止确认", () => {
+  const hosts = [{ serverId: "h1", label: "一", status: "online" }, { serverId: "h2", label: "二", status: "online" }];
+  const root = agent("root", "main");
+  const child = agent("child", "main", "h1", { parentAgentId: root.id, createdAt: "t1" });
+  const other = agent("child", "main", "h2", { status: "running" });
+  const reordered = archiveTargets(hosts, [other, child, root]);
+  assert.deepEqual(reordered(child), { agent: child, host: "一" });
+  assert.deepEqual(reordered(root), { agent: root, host: "一" });
+  assert.equal(reordered(other), null);
+  assert.equal(archiveTargets(hosts, [other, root])(child), null);
+  assert.equal(archiveTargets([{ ...hosts[0], status: "offline" }], [child])(child), null);
+  assert.equal(archiveTargets(hosts, [{ ...child, title: "另一标题" }])(child), null);
+  assert.equal(archiveTargets(hosts, [{ ...child, createdAt: "t2" }])(child), null);
+});
+
+test("确认前阻止运行、启动、等待、待授权以及隐藏深层后代活动", () => {
+  const hosts = [{ serverId: "h1", label: "一", status: "online" }];
+  const root = agent("root", "main");
+  const helper = agent("helper", "sub", "h1", { background: true, parentAgentId: root.id });
+  const states: Partial<PluginAgentSnapshot>[] = [
+    { status: "running" }, { status: "initializing" }, { activity: "waiting" }, { activity: "permission" },
+    { requiresAttention: true, attentionReason: "permission" }, { backgroundWork: { count: 1 } },
+  ];
+  for (const state of states) {
+    const leaf = agent("leaf", "other", "h1", { ...state, background: true, parentAgentId: helper.id });
+    assert.equal(archiveTargets(hosts, [{ ...root, ...state }])(root), null);
+    assert.equal(archiveTargets(hosts, [root, helper, leaf])(root), null);
+  }
+  assert.ok(archiveTargets(hosts, [root, helper])(root));
 });

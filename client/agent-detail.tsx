@@ -1,9 +1,10 @@
-import type { PluginScreenProps } from "@getpaseo/plugin/client";
+import { useHosts, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View, type PressableProps } from "react-native";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "../shared/types";
 import { agentStatus, defaultFilter } from "./status";
+import { StatusGlyph, type StatusValue } from "./status-glyph";
 import { UsageDetail } from "./usage-detail";
 import { usageDetails } from "./usage-format";
 import { useTeamData } from "./use-team-data";
@@ -27,10 +28,10 @@ export function Button({ theme, style, ...props }: PressableProps & { theme: The
   );
 }
 
-export function Status({ theme, value }: { theme: Theme; value: { text: string; color: string } }) {
+export function Status({ theme, value }: { theme: Theme; value: StatusValue }) {
   return (
     <View style={{ flexDirection: "row", gap: 4, alignItems: "center" }}>
-      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: value.color }} />
+      <StatusGlyph value={value} />
       <Text style={{ fontSize: theme.fontSize?.sm ?? 12, color: theme.colors.foreground }}>{value.text}</Text>
     </View>
   );
@@ -108,9 +109,11 @@ export function DetailScreen(screen: PluginScreenProps) {
   const { theme, host, params, openScreen } = screen;
   // Detail params carry their own host: another host's session still opens with its serverId.
   const targetHost = params.hostId || host.id;
+  const configured = useHosts().find(item => item.serverId === targetHost);
   const hosts = useMemo(() => [{
-    serverId: targetHost, label: targetHost === host.id ? host.label : targetHost, status: targetHost === host.id ? "online" : undefined,
-  }], [targetHost, host.id, host.label]);
+    serverId: targetHost, label: configured?.label ?? host.label,
+    status: configured?.status ?? (targetHost === host.id ? "online" : undefined),
+  }], [targetHost, host.id, host.label, configured]);
   const { agents, workspaces, probes, loading, label } = useTeamData(hosts, host.id, defaultFilter);
   const agent = agents.find(item => item.id === params.agentId && item.hostId === targetHost);
   const usage = useUsage(host.id, agent && targetHost === host.id ? [agent.id] : [], true);

@@ -1,12 +1,19 @@
 import { profileLabel } from "./profiles.ts";
-import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, StatusKey, TeamFilter } from "./types.ts";
+import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, StatusKey, StatusMark, TeamFilter } from "./types.ts";
+
+export function ownMark(agent: PluginAgentSnapshot): StatusMark {
+  const { requiresAttention, attentionReason, status, activity } = agent;
+  if (status === "closed") return "closed";
+  if (status === "error" || attentionReason === "error") return "error";
+  if (activity === "permission" || (requiresAttention && attentionReason === "permission")) return "permission";
+  if (status === "running" || status === "initializing") return status;
+  if (activity === "waiting") return "waiting";
+  return requiresAttention && attentionReason === "finished" ? "attention" : status;
+}
 
 export function statusKey(agent: PluginAgentSnapshot): StatusKey {
-  const { requiresAttention, attentionReason, status } = agent;
-  if (requiresAttention && (attentionReason === "permission" || attentionReason === "finished")) {
-    return "attention";
-  }
-  return status;
+  const mark = ownMark(agent);
+  return mark === "permission" ? "attention" : mark;
 }
 
 export function profileName(agent: PluginAgentSnapshot): string | null {
@@ -30,7 +37,7 @@ export function countByStatus(
   workspaces: readonly PluginWorkspaceSnapshot[] = [],
   label = profileName,
 ): Record<StatusKey | "all", number> {
-  const counts = { all: 0, running: 0, attention: 0, idle: 0, error: 0, closed: 0, initializing: 0 };
+  const counts = { all: 0, running: 0, waiting: 0, attention: 0, idle: 0, error: 0, closed: 0, initializing: 0 };
   const matches = makeSearch(filter, workspaces, label);
   for (const agent of agents) {
     if (!matches(agent)) continue;
