@@ -31,6 +31,18 @@ export const autoProfileSettings = defineSettings({
 
 export type AutoProfileSettings = z.infer<typeof autoProfileSettings.schema>;
 
+export const worktreePlacementSettings = defineSettings({
+  id: "worktree-placement",
+  scope: "host",
+  version: 1,
+  schema: z.object({
+    enabled: z.boolean().default(false),
+    addToGitExclude: z.boolean().default(true),
+  }),
+});
+
+export type WorktreePlacementSettings = z.infer<typeof worktreePlacementSettings.schema>;
+
 export const shortcutKeySchema = z.string().max(1).regex(/^[a-z0-9]?$/);
 
 type ShortcutKeyValues = { pin: string; archiveSession: string; archiveWorkspace: string };

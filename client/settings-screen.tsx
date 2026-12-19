@@ -5,6 +5,7 @@ import { Text, View } from "react-native";
 import { LAST_SELECTED_PROFILE_ID } from "../shared/auto-profile";
 import {
   autoProfileSettings, disclosureSettings, hasDuplicateShortcuts, normalizeShortcutKey, sidebarShortcutsSettings,
+  worktreePlacementSettings,
   type DisclosureSettings, type SidebarShortcutsSettings,
 } from "../shared/settings";
 import { Button } from "./agent-detail";
@@ -57,6 +58,7 @@ export function DisclosureSettingsScreen({ theme, host }: PluginSurfaceProps) {
       <AutoProfileSettingsSection key={host.id} theme={theme} />
       <DisclosureDefaultsSection theme={theme} />
       <SidebarShortcutsSection theme={theme} />
+      <WorktreePlacementSection key={`worktree-${host.id}`} theme={theme} />
     </View>
   );
 }
@@ -332,6 +334,67 @@ function SidebarShortcutsSection({ theme }: { theme: Theme }) {
             editable={values.enabled && !saving}
             onChangeText={(text) => updateKey("archiveWorkspace", text)} />
         </SettingsRow>
+      </SettingsCard>
+      {saveError ? (
+        <View style={{ paddingHorizontal: 12, paddingTop: 8, gap: 8 }}>
+          <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: fontSize?.sm ?? 12 }}>
+            {saveError}
+          </Text>
+          <Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />
+        </View>
+      ) : saving ? (
+        <View style={{ paddingHorizontal: 12, paddingTop: 8 }}>
+          <Notice theme={theme}>正在保存…</Notice>
+        </View>
+      ) : null}
+    </SettingsSection>
+  );
+}
+
+function WorktreePlacementSection({ theme }: { theme: Theme }) {
+  const settings = useSettings(worktreePlacementSettings);
+  const { colors, fontSize } = theme;
+  const info = "主机级设置，应用于当前主机通过 Paseo 新建的 Git Worktree。";
+
+  if (settings.status === "loading") {
+    return (
+      <SettingsSection title="Worktree 目录" info={info} testID="worktree-placement-settings">
+        <SettingsCard>
+          <View style={{ padding: 12 }}>
+            <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>正在读取 Worktree 目录设置…</Text>
+          </View>
+        </SettingsCard>
+      </SettingsSection>
+    );
+  }
+  if (settings.status === "error") {
+    return (
+      <Failure theme={theme} sectionTitle="Worktree 目录" testID="worktree-placement-settings" info={info} title="无法读取 Worktree 目录设置。" detail={settings.error}
+        actions={<Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />} />
+    );
+  }
+  if (settings.status === "invalid") {
+    return (
+      <Failure theme={theme} sectionTitle="Worktree 目录" testID="worktree-placement-settings" info={info} title="已保存的 Worktree 目录设置无法解析。" detail={`${settings.error} 原始数据仍保留。`}
+        actions={<>
+          <Action theme={theme} label="恢复默认设置" onPress={() => void settings.reset()} />
+          <Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />
+        </>} />
+    );
+  }
+
+  const { values, revision, saving, saveError } = settings;
+  return (
+    <SettingsSection title="Worktree 目录" info={info} testID="worktree-placement-settings">
+      <SettingsCard>
+        <SettingsSwitch testID="settings-worktree-placement-enabled" label="将新建 Worktree 放在项目内 .worktree 目录"
+          hint="默认关闭；开启后新建 Worktree 落在 <仓库根目录>/.worktree/<名称>，不再占用默认目录。"
+          value={values.enabled} disabled={saving}
+          onValueChange={(value) => { void settings.save({ ...values, enabled: value }, revision); }} />
+        <SettingsSwitch testID="settings-worktree-placement-exclude" label="自动将 .worktree/ 写入 .git/info/exclude"
+          hint="仅本地生效，不修改仓库 .gitignore，避免 .worktree/ 出现在 git status 中。"
+          value={values.addToGitExclude} disabled={!values.enabled || saving}
+          onValueChange={(value) => { void settings.save({ ...values, addToGitExclude: value }, revision); }} />
       </SettingsCard>
       {saveError ? (
         <View style={{ paddingHorizontal: 12, paddingTop: 8, gap: 8 }}>

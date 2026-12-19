@@ -10,6 +10,7 @@ import { createUsageIndex } from "./server/usage-index.ts";
 import { createPiParser } from "./server/usage-pi.ts";
 import { handleAgentCreateBefore } from "./server/auto-profile-hook.ts";
 import { AutoProfileStateStore } from "./server/auto-profile-store.ts";
+import { handleWorktreeCreateBefore } from "./server/worktree-placement-hook.ts";
 import { inferProfilesRpc } from "./shared/infer-rpc.ts";
 import { usageRpc } from "./shared/usage-rpc.ts";
 import { METADATA_DRAFT_KEY, parseAgentProfiles } from "./shared/auto-profile.ts";
@@ -20,7 +21,7 @@ import {
 } from "./shared/auto-profile-rpc.ts";
 import { inferProfile } from "./shared/match.ts";
 import { parseProfiles } from "./shared/profiles.ts";
-import { autoProfileSettings } from "./shared/settings.ts";
+import { autoProfileSettings, worktreePlacementSettings } from "./shared/settings.ts";
 
 export default function contribute(server: PluginServerContext) {
   const paseoHome = process.env.PASEO_HOME ?? join(homedir(), ".paseo");
@@ -49,6 +50,7 @@ export default function contribute(server: PluginServerContext) {
     return { results };
   });
   const settings = server.registerSettings(autoProfileSettings);
+  const worktreePlacement = server.registerSettings(worktreePlacementSettings);
   const state = new AutoProfileStateStore(paseoHome);
   server.handle(getAutoProfileStateRpc, () => state.get());
   server.handle(setLastSelectedProfileRpc, ({ profileId }) => state.setLastSelectedProfileId(profileId));
@@ -70,8 +72,14 @@ export default function contribute(server: PluginServerContext) {
       setLastSelectedProfileId: (profileId) => state.setLastSelectedProfileId(profileId),
     });
   });
+  const removeWorktreeHook = server.addHook("worktree.create.before", async ({ request }) => {
+    const settingsState = await worktreePlacement.read();
+    if (settingsState.status !== "ready") throw new Error(settingsState.error);
+    return handleWorktreeCreateBefore(request, { settings: settingsState.values });
+  });
   return async () => {
     removeHook();
+    removeWorktreeHook();
     await state.close();
   };
 }

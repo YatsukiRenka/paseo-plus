@@ -11,7 +11,7 @@ import {
   watchAutoProfileStateSubscription,
   type AutoProfileState,
 } from "../shared/auto-profile-rpc.ts";
-import { autoProfileSettings } from "../shared/settings.ts";
+import { autoProfileSettings, worktreePlacementSettings } from "../shared/settings.ts";
 
 async function fixture(prefix = "state-") {
   const base = resolve(".temp", "auto-profile-tests");
@@ -154,15 +154,17 @@ test("index.server 注册自动配置 RPC、钩子并正确清理预中止与实
     try {
       const handles: { contract: unknown; handler: (...args: unknown[]) => unknown }[] = [];
       const pushed: AutoProfileState[] = [];
-      let hookName: string | undefined;
+      const registered: unknown[] = [];
+      const hookNames: string[] = [];
       let removeHookCalls = 0;
       const server = {
         registerSettings(definition: unknown) {
-          assert.equal(definition, autoProfileSettings);
+          registered.push(definition);
+          const parsed = definition === autoProfileSettings
+            ? autoProfileSettings.schema.parse({})
+            : worktreePlacementSettings.schema.parse({});
           return {
-            read: async () => ({
-              status: "ready" as const, revision: "1", values: autoProfileSettings.schema.parse({}),
-            }),
+            read: async () => ({ status: "ready" as const, revision: "1", values: parsed }),
             subscribe: () => () => {},
           };
         },
@@ -170,13 +172,14 @@ test("index.server 注册自动配置 RPC、钩子并正确清理预中止与实
           handles.push({ contract, handler });
         },
         addHook(name: string, _handler: unknown) {
-          hookName = name;
+          hookNames.push(name);
           return () => { removeHookCalls++; };
         },
       };
       const cleanup = contribute(server as unknown as PluginServerContext);
       assert.equal(typeof cleanup, "function");
-      assert.equal(hookName, "agent.create.before");
+      assert.deepEqual(registered, [autoProfileSettings, worktreePlacementSettings]);
+      assert.deepEqual(hookNames, ["agent.create.before", "worktree.create.before"]);
       assert.equal(removeHookCalls, 0);
       const contractOf = (contract: unknown) => handles.find(({ contract: item }) => item === contract)?.handler;
       const watch = contractOf(watchAutoProfileStateSubscription);
@@ -205,7 +208,7 @@ test("index.server 注册自动配置 RPC、钩子并正确清理预中止与实
       }
 
       await cleanup();
-      assert.equal(removeHookCalls, 1);
+      assert.equal(removeHookCalls, 2);
     } finally {
       if (previousHome === undefined) delete process.env.PASEO_HOME;
       else process.env.PASEO_HOME = previousHome;

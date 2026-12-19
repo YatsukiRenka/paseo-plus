@@ -63,7 +63,7 @@ export default function contribute(client: PluginClientContext) {
       title: "Paseo Plus：打开设置",
       icon: "ListTree",
       context: "global",
-      keywords: ["paseo-plus", "auto-profile", "自动配置", "配置文件", "折叠", "设置", "profile", "settings"],
+      keywords: ["paseo-plus", "auto-profile", "自动配置", "配置文件", "折叠", "worktree", ".worktree", "设置", "profile", "settings"],
       onSelect: ({ openSettings }) => openSettings("disclosure"),
     }),
   ];
