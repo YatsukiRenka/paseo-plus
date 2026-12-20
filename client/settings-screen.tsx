@@ -8,6 +8,7 @@ import {
   worktreePlacementSettings,
   type DisclosureSettings, type SidebarShortcutsSettings,
 } from "../shared/settings";
+import { PLUGIN_VERSION } from "../shared/version";
 import { Button } from "./agent-detail";
 import { useAgentProfiles } from "./use-agent-profiles";
 import { useAutoProfileState } from "./use-auto-profile-state";
@@ -59,6 +60,9 @@ export function DisclosureSettingsScreen({ theme, host }: PluginSurfaceProps) {
       <DisclosureDefaultsSection theme={theme} />
       <SidebarShortcutsSection theme={theme} />
       <WorktreePlacementSection key={`worktree-${host.id}`} theme={theme} />
+      <View style={{ paddingHorizontal: 12, paddingTop: 4 }} testID="paseo-plus-version">
+        <Notice theme={theme}>Paseo Plus v{PLUGIN_VERSION}</Notice>
+      </View>
     </View>
   );
 }
