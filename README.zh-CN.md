@@ -171,6 +171,12 @@ test/     单元与回归测试
 dev/      预览桩、样例数据与 Playwright 截图脚本
 ```
 
+## 致谢
+
+- [`NightWatcher314/paseo-tree-sidebar`](https://github.com/NightWatcher314/paseo-tree-sidebar)（MIT License）——侧栏会话树构建与紧凑行/连接线约定改编自 `tree-sidebar`，完整许可声明保留在 [shared/tree-sidebar-LICENSE.txt](shared/tree-sidebar-LICENSE.txt)。
+- [`Ikaleio/dubias`](https://github.com/Ikaleio/dubias) / [`lmfpd-sdk`](https://www.npmjs.com/package/lmfpd-sdk)（MIT License）——统计模型指纹检测 SDK 与参考库。
+- [`MyRemme/magpie-fingerprint`](https://github.com/MyRemme/magpie-fingerprint) ——模型指纹工作台的产品流程灵感来源（面向 Paseo 独立实现）。
+
 ## 许可证
 
 MIT © 2026 YatsukiRenka。详见 [LICENSE](LICENSE)。

@@ -171,6 +171,12 @@ test/      Unit and regression tests
 dev/       Preview stubs, fixtures and Playwright capture scripts
 ```
 
+## Acknowledgments
+
+- [`NightWatcher314/paseo-tree-sidebar`](https://github.com/NightWatcher314/paseo-tree-sidebar) (MIT License) — sidebar tree building and compact row/connector conventions adapted from `tree-sidebar`; the full notice is preserved in [shared/tree-sidebar-LICENSE.txt](shared/tree-sidebar-LICENSE.txt).
+- [`Ikaleio/dubias`](https://github.com/Ikaleio/dubias) / [`lmfpd-sdk`](https://www.npmjs.com/package/lmfpd-sdk) (MIT License) — statistical model fingerprint detection SDK and reference bank.
+- [`MyRemme/magpie-fingerprint`](https://github.com/MyRemme/magpie-fingerprint) — product workflow inspiration for the model fingerprint workbench (independently implemented for Paseo).
+
 ## License
 
 MIT © 2026 YatsukiRenka. See [LICENSE](LICENSE).
