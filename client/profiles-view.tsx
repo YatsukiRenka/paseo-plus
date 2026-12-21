@@ -1,18 +1,28 @@
 import type { PluginAgentSnapshot, PluginTheme } from "@getpaseo/plugin";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
+import { useTranslation } from "@getpaseo/plugin/client";
 import { ProviderIcon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useState, type ReactNode } from "react";
 import { Pressable, Text, View, type ViewStyle } from "react-native";
 import type { InferredProfile } from "../shared/match";
 import { usageProfileId } from "../shared/profiles";
 import type { ProfileView } from "../shared/types";
+import { messages } from "./translations";
 import type { useProfiles } from "./use-profiles";
 
-const optionLabels: Record<string, string> = {
-  temperature: "温度", topP: "采样概率", topK: "候选词数", maxTokens: "最大词元数",
-  maxOutputTokens: "最大输出词元数", reasoningEffort: "推理强度", reasoningSummary: "推理摘要",
-  verbosity: "详细程度", serviceTier: "服务等级", fastMode: "快速模式",
-};
+const optionKeys = {
+  temperature: "profiles.options.temperature",
+  topP: "profiles.options.topP",
+  topK: "profiles.options.topK",
+  maxTokens: "profiles.options.maxTokens",
+  maxOutputTokens: "profiles.options.maxOutputTokens",
+  reasoningEffort: "profiles.options.reasoningEffort",
+  reasoningSummary: "profiles.options.reasoningSummary",
+  verbosity: "profiles.options.verbosity",
+  serviceTier: "profiles.options.serviceTier",
+  fastMode: "profiles.options.fastMode",
+} as const;
+type OptionKey = keyof typeof optionKeys;
 
 interface ProfilesProps {
   screen: PluginScreenProps;
@@ -63,19 +73,24 @@ function ProfileDetail({ screen, profile, users, back }: {
   const [expanded, setExpanded] = useState(false);
   const { theme, navigation, host, layout } = screen;
   const { colors, fontSize } = theme;
+  const { t } = useTranslation(messages);
   const body = { color: colors.foreground, fontSize: fontSize?.base ?? 14 };
   const muted = { color: colors.foregroundMuted, fontSize: fontSize?.sm ?? 12 };
   const prompt = profile.systemPrompt;
+  const optionLabel = (key: string) => {
+    const translationKey = optionKeys[key as OptionKey];
+    return translationKey ? t(translationKey) : key;
+  };
   const fields = [
-    ["提供商", profile.provider], ["模型", profile.model], ["模式", profile.modeId],
-    ["思考强度", profile.thinkingOptionId],
+    [t("profiles.provider"), profile.provider], [t("profiles.model"), profile.model], [t("profiles.mode"), profile.modeId],
+    [t("profiles.thinking"), profile.thinkingOptionId],
     ...profile.options
       .filter(([key, value]) => key !== "reasoningEffort" || value !== profile.thinkingOptionId)
-      .map(([key, value]) => [optionLabels[key] ?? key, value]),
+      .map(([key, value]) => [optionLabel(key), value]),
   ];
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 12 }}>
-      {back && <Action theme={theme} label="返回配置列表" onPress={back} style={{ alignSelf: "flex-start" }} />}
+      {back && <Action theme={theme} label={t("profiles.backToList")} onPress={back} style={{ alignSelf: "flex-start" }} />}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <ProviderIcon provider={profile.provider} hostId={host.id} size={20} color={colors.foreground} />
         <Text style={{ ...body, fontSize: fontSize?.lg ?? 16, fontWeight: "600", flex: 1 }}>{profile.name}</Text>
@@ -90,14 +105,14 @@ function ProfileDetail({ screen, profile, users, back }: {
       </View>
       {profile.notes && (
         <View style={{ gap: 4 }}>
-          <Text style={muted}>备注</Text>
+          <Text style={muted}>{t("profiles.notes")}</Text>
           <Text selectable style={body}>{profile.notes}</Text>
         </View>
       )}
       <View style={{ gap: 4, borderTopWidth: 1, borderColor: colors.border, paddingTop: 8 }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-          <Text style={muted}>系统提示词 · {prompt ? Array.from(prompt).length : 0} 字符</Text>
-          {prompt && <Action theme={theme} label={expanded ? "收起" : "展开全文"} onPress={() => setExpanded(!expanded)} />}
+          <Text style={muted}>{t("profiles.systemPrompt", { count: prompt ? Array.from(prompt).length : 0 })}</Text>
+          {prompt && <Action theme={theme} label={expanded ? t("common.collapse") : t("profiles.showFull")} onPress={() => setExpanded(!expanded)} />}
         </View>
         <View style={{ backgroundColor: colors.surface0, padding: 12, borderRadius: 8 }}>
           <Text
@@ -105,17 +120,17 @@ function ProfileDetail({ screen, profile, users, back }: {
             numberOfLines={expanded ? undefined : 8}
             style={{ color: colors.foreground, fontSize: fontSize?.code ?? 13,
               fontFamily: layout.platform === "ios" ? "Menlo" : "monospace" }}
-          >{prompt ?? "未设置"}</Text>
+          >{prompt ?? t("profiles.notSet")}</Text>
         </View>
       </View>
       <View style={{ gap: 4 }}>
-        <Text style={muted}>使用中 {users.length}</Text>
-        {!navigation && users.length > 0 && <Text style={muted}>当前版本不支持跳转</Text>}
+        <Text style={muted}>{t("profiles.inUse", { count: users.length })}</Text>
+        {!navigation && users.length > 0 && <Text style={muted}>{t("common.navigationUnsupported")}</Text>}
         {users.map(agent => (
-          <Action key={agent.id} theme={theme} label={`打开会话，${agent.title || "未命名"}`}
+          <Action key={agent.id} theme={theme} label={t("common.openSessionAria", { title: agent.title || t("common.untitled") })}
             disabled={!navigation} onPress={() => navigation?.openAgent({ agentId: agent.id, serverId: host.id })}>
-            <Text style={{ ...body, flex: 1 }} numberOfLines={1}>{agent.title || "未命名"}</Text>
-            <Text style={{ ...muted, color: navigation ? colors.accent : colors.foregroundMuted }}>打开会话</Text>
+            <Text style={{ ...body, flex: 1 }} numberOfLines={1}>{agent.title || t("common.untitled")}</Text>
+            <Text style={{ ...muted, color: navigation ? colors.accent : colors.foregroundMuted }}>{t("common.openSession")}</Text>
           </Action>
         ))}
       </View>
@@ -132,18 +147,19 @@ function HostProfiles({ screen, agents, query, compact, config, inferred }: Prof
   const [selectedId, select] = useState<string>();
   const { theme, host } = screen;
   const { colors, fontSize } = theme;
+  const { t } = useTranslation(messages);
   const muted = { color: colors.foregroundMuted, fontSize: fontSize?.sm ?? 12 };
   const search = query.trim().toLowerCase();
   const profiles = data?.filter(p => [p.name, p.provider, p.model, p.modeId, p.thinkingOptionId]
     .some(value => value?.toLowerCase().includes(search)));
 
   if (!data || !profiles?.length) {
-    const message = error !== undefined ? `无法读取配置文件：${error}。检查主机连接后重试。`
-      : !data ? "正在加载…" : data.length ? "没有符合条件的配置文件。" : "此主机尚无配置文件。在 Paseo 中创建后自动显示。";
+    const message = error !== undefined ? t("profiles.loadError", { error })
+      : !data ? t("common.loading") : data.length ? t("profiles.noMatches") : t("profiles.noProfiles");
     return (
       <View style={{ flex: 1, padding: 24, gap: 8, justifyContent: "center", alignItems: "center" }}>
         <Text style={{ ...muted, color: error !== undefined ? colors.statusDanger : colors.foregroundMuted }}>{message}</Text>
-        {error !== undefined && <Action theme={theme} label="重试" onPress={retry} />}
+        {error !== undefined && <Action theme={theme} label={t("common.retry")} onPress={retry} />}
       </View>
     );
   }
@@ -165,11 +181,11 @@ function HostProfiles({ screen, agents, query, compact, config, inferred }: Prof
         <ScrollView style={{ ...pane, flex: 2 }} contentContainerStyle={{ padding: 8 }}>
           {profiles.map(profile => {
             const count = usage.get(profile.id)?.length ?? 0;
-            const model = profile.model ?? "默认模型";
-            const mode = profile.modeId ?? "默认模式";
+            const model = profile.model ?? t("profiles.defaultModel");
+            const mode = profile.modeId ?? t("profiles.defaultMode");
             return (
               <Action key={profile.id} theme={theme} selected={profile.id === selected?.id}
-                label={`${profile.name}，${profile.provider}，${model}，${mode}，使用中 ${count}`}
+                label={t("profiles.profileAria", { name: profile.name, provider: profile.provider, model, mode, count })}
                 onPress={() => select(profile.id)} style={{ minHeight: compact ? 44 : 36 }}>
                 <ProviderIcon provider={profile.provider} hostId={host.id} size={16} color={colors.foreground} />
                 <View style={{ flex: 1, minWidth: 0 }}>
@@ -178,7 +194,7 @@ function HostProfiles({ screen, agents, query, compact, config, inferred }: Prof
                 </View>
                 {!compact && <Text numberOfLines={1} style={{ ...muted, flex: 1 }}>{model}</Text>}
                 {!compact && <Text numberOfLines={1} style={{ ...muted, flex: 0.6 }}>{mode}</Text>}
-                <Text style={muted}>使用中 {count}</Text>
+                <Text style={muted}>{t("profiles.inUse", { count })}</Text>
               </Action>
             );
           })}

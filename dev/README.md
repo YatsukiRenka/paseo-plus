@@ -9,9 +9,9 @@ npm --prefix dev ci
 npm --prefix dev run capture
 ```
 
-截图命令启动本机 Vite 和无头浏览器，结束时关闭二者。`.temp/details-check/` 存放看板截图，`roles/` 和 `stats/` 子目录分别存放角色与用量截图。脚本检查控制台、筛选计数、后台助手、跳转参数、紧凑详情往返、1 秒内状态刷新、配置订阅、提示词展开与收起、重试及空态。断言失败时命令返回非零退出码。
+截图命令启动本机 Vite 和无头浏览器，结束时关闭二者。`.temp/details-check/` 存放看板截图，`roles/`、`stats/`、`fingerprint/` 与 `en/` 子目录分别存放角色、用量、指纹与英文界面截图。脚本检查控制台、筛选计数、后台助手、跳转参数、紧凑详情往返、1 秒内状态刷新、配置订阅、提示词展开与收起、重试及空态，并断言英文界面截图不含中文字符。断言失败时命令返回非零退出码。
 
-用 `npm --prefix dev run dev` 手动查看。可在地址后加 `?theme=dark&case=sidebar`。`case` 支持 `sidebar`、`host-empty`、`profiles-empty`、`profiles-error`、`loading`、`no-state`、`no-navigation`。开发者控制台可运行 `window.preview.finishLayout()` 或 `window.preview.renameProfile()` 模拟更新。配置错误场景下执行 `window.preview.recover()` 后点击“重试”。
+用 `npm --prefix dev run dev` 手动查看。可在地址后加 `?theme=dark&case=sidebar`；加 `?lang=en` 切换英文预览（默认 `zh-CN`），英文样例数据同步切换为全英文。`case` 支持 `sidebar`、`host-empty`、`profiles-empty`、`profiles-error`、`loading`、`no-state`、`no-navigation`。开发者控制台可运行 `window.preview.finishLayout()` 或 `window.preview.renameProfile()` 模拟更新。配置错误场景下执行 `window.preview.recover()` 后点击“重试”。
 
 ## 项目汇总与会话用量
 

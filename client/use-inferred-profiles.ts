@@ -31,7 +31,7 @@ export function useInferredProfiles(hostId: string, agents: readonly PluginAgent
       for (let start = 0; start < requested.length; start += MAX_BATCH) {
         const agentIds = requested.slice(start, start + MAX_BATCH);
         const response = await rpc.current({ agentIds }).catch(() => {
-          if (active) console.warn("配置推断请求失败，保留当前标记");
+          if (active) console.warn("Profile inference request failed; keeping current labels");
         });
         if (!active || !response) return;
         for (const { agentId, match } of response.results) {

@@ -1,10 +1,15 @@
 /// <reference lib="dom" />
 import type { PluginComposerPillItemProps } from "@getpaseo/plugin/client";
 import { useLayoutEffect, useRef, type RefObject } from "react";
+import { resources } from "./translations-data.ts";
 import type { UsageSection } from "./usage-format";
 
+const inputParts = new Set<string>(Object.values(resources).flatMap(({ usageDetail }) => [
+  usageDetail.uncachedInput, usageDetail.cacheRead, usageDetail.cacheWrite,
+]));
+
 export function isInputPart(label: string) {
-  return label === "未缓存输入" || label === "缓存读取" || label === "缓存写入";
+  return inputParts.has(label);
 }
 
 function position(panel: HTMLElement, footer: HTMLElement, button: HTMLElement, pane: Element, view: Window) {

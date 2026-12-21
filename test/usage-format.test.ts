@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { usageDetails } from "../client/usage-format.ts";
+import { formatUsage, usageDetails } from "../client/usage-format.ts";
 import { usageRpc } from "../shared/usage-rpc.ts";
 import type { UsageStats } from "../shared/usage.ts";
 
@@ -86,6 +86,46 @@ test("命中率保留有效小数，接近边界时不显示为零或全命中",
     const { usage } = usageDetails({ ...stats, cached, uncached: null, cacheWrite: null });
     assert.deepEqual(usage?.rows[0], { label: "缓存命中率", value: rate });
   }
+});
+
+test("英文用量格式与详情使用自然英文术语且不含中文字符", () => {
+  const sample = { turns: 12, steps: 38, total: 1_238_123, tps: 41.8, cacheHitPct: 86.9, estimated: false, known: 1, of: 1 };
+  assert.deepEqual(formatUsage(sample, "en"), {
+    turnsSteps: "12 turns · 38 steps", speed: "42 t/s", tokens: "1.24M", cache: "87%",
+    label: "Turns 12, Steps 38, Output 42 tokens/s, Total 1.24M tokens, Cache hit 87%",
+  });
+  const missing = formatUsage({ turns: null, steps: null, total: null, tps: null, cacheHitPct: null, estimated: false, known: 0, of: 1 }, "en");
+  assert.deepEqual(missing, {
+    turnsSteps: "—", speed: "—", tokens: "—", cache: "—",
+    label: "Turns unknown, Steps unknown, Output rate unknown, Total unknown, Cache hit unknown",
+  });
+  assert.doesNotMatch(JSON.stringify([formatUsage(sample, "en"), missing]), /[\u4e00-\u9fff]/);
+
+  const english = usageDetails(stats, "en");
+  assert.deepEqual(english, {
+    activity: {
+      title: "Activity", headline: "12 turns, 38 steps",
+      rows: [
+        { label: "Model time", value: "3m 12s" },
+        { label: "Tool time", value: "≈1.25 s" },
+        { label: "Avg. time to first token (per step)", value: "313 ms" },
+        { label: "Decode speed", value: "482 t/s" },
+        { label: "Timed output", value: "48,210 / 240,000" },
+      ],
+    },
+    usage: {
+      title: "Token Usage", headline: "1,240,000 tokens",
+      rows: [
+        { label: "Cache hit rate", value: "87%" },
+        { label: "Total input", value: "1,000,000" },
+        { label: "Uncached input", value: "100,000" },
+        { label: "Cache read", value: "870,000" },
+        { label: "Cache write", value: "30,000" },
+        { label: "Output", value: "240,000" },
+      ],
+    },
+  });
+  assert.doesNotMatch(JSON.stringify(english), /[\u4e00-\u9fff]/);
 });
 
 test("team.usage 保留可选统计和显式空值，拒绝非法计数、耗时和计时口径", () => {

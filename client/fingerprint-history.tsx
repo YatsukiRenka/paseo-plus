@@ -1,4 +1,4 @@
-import { useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
+import { useRpc, useTranslation, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { copyText, Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
@@ -8,9 +8,9 @@ import {
   exportFingerprintHistoryRpc,
   getFingerprintHistoryRpc,
 } from "../shared/fingerprint-rpc";
-import { VERDICT_LABELS } from "../shared/fingerprint-verdict";
 import { Button } from "./agent-detail";
 import { FingerprintResult } from "./fingerprint-result";
+import { messages, type Translate } from "./translations";
 import {
   alertNotificationLabel,
   errorMessage,
@@ -21,6 +21,7 @@ import {
   targetKindLabel,
   triggerLabel,
   useFingerprintHistory,
+  verdictLabel,
 } from "./use-fingerprint";
 import { downloadJson } from "./web";
 
@@ -40,22 +41,23 @@ function historyVerdictColor(theme: Theme, summary: HistorySummary): string {
   return tones[summary.verdict];
 }
 
-function historyVerdictTitle(summary: HistorySummary): string {
-  if (summary.status === "failed") return "失败";
-  if (summary.verdict) return VERDICT_LABELS[summary.verdict];
-  return "已完成";
+function historyVerdictTitle(summary: HistorySummary, t: Translate): string {
+  if (summary.status === "failed") return t("fingerprint.history.failed");
+  if (summary.verdict) return verdictLabel(summary.verdict, t);
+  return t("fingerprint.history.completed");
 }
 
-function FilterDropdown({ theme, compact, options, value, onChange }: {
+function FilterDropdown({ theme, compact, options, value, onChange, t }: {
   theme: Theme;
   compact: boolean;
   options: { value: string; label: string }[];
   value: string;
   onChange(value: string): void;
+  t: Translate;
 }) {
   const { colors, fontSize } = theme;
   const [open, setOpen] = useState(false);
-  const current = options.find(option => option.value === value)?.label ?? "全部目标";
+  const current = options.find(option => option.value === value)?.label ?? t("fingerprint.history.allTargets");
   const minHeight = compact ? 44 : 36;
   return (
     <View style={{ flex: compact ? undefined : 1, width: compact ? "100%" : undefined, minWidth: compact ? 0 : 220, gap: 4, alignItems: "stretch" }}>
@@ -63,7 +65,7 @@ function FilterDropdown({ theme, compact, options, value, onChange }: {
         theme={theme}
         testID="fingerprint-history-filter"
         accessibilityRole="button"
-        accessibilityLabel={`筛选目标：${current}`}
+        accessibilityLabel={t("fingerprint.history.filterAria", { current })}
         accessibilityState={{ expanded: open }}
         aria-expanded={open}
         onPress={() => setOpen(value => !value)}
@@ -81,7 +83,7 @@ function FilterDropdown({ theme, compact, options, value, onChange }: {
         }}
       >
         <Text style={{ flex: 1, minWidth: 0, color: colors.foreground, fontSize: fontSize?.sm ?? 12 }}>
-          {`筛选目标：${current}`}
+          {t("fingerprint.history.filterLabel", { current })}
         </Text>
         <Icon name={open ? "ChevronDown" : "ChevronRight"} size={16} color={colors.foregroundMuted} />
       </Button>
@@ -161,24 +163,28 @@ function ToolbarButton({ theme, label, icon, tone, testID, disabled, onPress, gr
   );
 }
 
-function HistoryRow({ theme, compact, summary, selected, onSelect, onDelete }: {
+function HistoryRow({ theme, compact, summary, selected, onSelect, onDelete, t }: {
   theme: Theme;
   compact: boolean;
   summary: HistorySummary;
   selected: boolean;
   onSelect(): void;
   onDelete(): void;
+  t: Translate;
 }) {
   const { colors, fontSize } = theme;
   const base = fontSize?.base ?? 14;
   const small = fontSize?.sm ?? 12;
   const titleColor = historyVerdictColor(theme, summary);
   const minHeight = compact ? 44 : 36;
+  const ago = relativeAgo(summary.createdAt, t);
   const detailLine = summary.status === "failed"
-    ? `检测失败 · ${relativeAgo(summary.createdAt)}`
+    ? t("fingerprint.history.failedLine", { ago })
     : summary.predictionName
-      ? `匹配 ${summary.predictionName}${summary.probability !== null ? ` (${formatPercent(summary.probability)})` : ""} · ${relativeAgo(summary.createdAt)}`
-      : relativeAgo(summary.createdAt);
+      ? summary.probability !== null
+        ? t("fingerprint.history.matchLineWithProbability", { name: summary.predictionName, percent: formatPercent(summary.probability), ago })
+        : t("fingerprint.history.matchLine", { name: summary.predictionName, ago })
+      : ago;
   return (
     <View style={{
       flexDirection: "row", alignItems: "flex-start", gap: 4, borderBottomWidth: 1, borderColor: colors.border,
@@ -201,7 +207,7 @@ function HistoryRow({ theme, compact, summary, selected, onSelect, onDelete }: {
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
-          <Text style={{ color: titleColor, fontSize: base, fontWeight: "600" }}>{historyVerdictTitle(summary)}</Text>
+          <Text style={{ color: titleColor, fontSize: base, fontWeight: "600" }}>{historyVerdictTitle(summary, t)}</Text>
           {summary.verdictChanged ? (
             <View style={{
               backgroundColor: selected ? colors.surface1 : colors.surface2,
@@ -211,12 +217,12 @@ function HistoryRow({ theme, compact, summary, selected, onSelect, onDelete }: {
               paddingHorizontal: 6,
               paddingVertical: 2,
             }}>
-              <Text style={{ color: colors.statusWarning, fontSize: small, fontWeight: "600" }}>判定变更</Text>
+              <Text style={{ color: colors.statusWarning, fontSize: small, fontWeight: "600" }}>{t("fingerprint.history.verdictChanged")}</Text>
             </View>
           ) : null}
         </View>
         <Text style={{ color: colors.foreground, fontSize: small }}>
-          {`${summary.target.label} · ${triggerLabel(summary.trigger)}`}
+          {`${summary.target.label} · ${triggerLabel(summary.trigger, t)}`}
         </Text>
         <Text style={{ color: colors.foregroundMuted, fontSize: small, fontVariant: ["tabular-nums"] }}>
           {detailLine}
@@ -226,7 +232,7 @@ function HistoryRow({ theme, compact, summary, selected, onSelect, onDelete }: {
         theme={theme}
         testID={`fingerprint-history-delete-${summary.id}`}
         accessibilityRole="button"
-        accessibilityLabel={`删除记录 ${summary.target.label}`}
+        accessibilityLabel={t("fingerprint.history.deleteRecordAria", { label: summary.target.label })}
         onPress={onDelete}
         style={{
           minWidth: compact ? 44 : 36, minHeight: compact ? 44 : 36,
@@ -239,25 +245,36 @@ function HistoryRow({ theme, compact, summary, selected, onSelect, onDelete }: {
   );
 }
 
-function MetaBlock({ theme, record }: { theme: Theme; record: DetectionRecord }) {
+function MetaBlock({ theme, record, t }: { theme: Theme; record: DetectionRecord; t: Translate }) {
   const { colors, fontSize } = theme;
   const base = fontSize?.base ?? 14;
   const style = { color: colors.foreground, fontSize: base };
-  const effort = record.options.effort ? `思考 ${record.options.effort}` : "默认思考";
+  const effort = record.options.effort
+    ? t("fingerprint.history.effortWithValue", { effort: record.options.effort })
+    : t("fingerprint.history.defaultEffort");
   return (
     <View style={{ gap: 4 }}>
-      <Text style={style}>{`目标：${record.target.label}（${targetKindLabel(record.target.kind)}）`}</Text>
+      <Text style={style}>{t("fingerprint.history.targetLine", { label: record.target.label, kind: targetKindLabel(record.target.kind, t) })}</Text>
       <Text style={style}>
-        {`时间：${formatDateTime(record.createdAt)} · ${triggerLabel(record.trigger)} · ${record.options.count} 轮 · ${effort}`}
+        {t("fingerprint.history.timeLine", {
+          time: formatDateTime(record.createdAt),
+          trigger: triggerLabel(record.trigger, t),
+          count: record.options.count,
+          effort,
+        })}
       </Text>
       <Text style={style}>
-        {`参考库版本：${formatDate(record.bankBuiltAt)} · 告警：${alertNotificationLabel(record.alert)}`}
+        {t("fingerprint.history.bankLine", {
+          date: formatDate(record.bankBuiltAt),
+          alert: alertNotificationLabel(record.alert, t),
+        })}
       </Text>
     </View>
   );
 }
 
 export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: boolean }) {
+  const { t } = useTranslation(messages);
   const { colors, fontSize } = theme;
   const base = fontSize?.base ?? 14;
   const small = fontSize?.sm ?? 12;
@@ -282,7 +299,7 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
 
   const records = history.records;
   const filtered = filterKey === "all" ? records : records.filter(record => record.target.key === filterKey);
-  const targetOptions = [{ value: "all", label: "全部目标" }];
+  const targetOptions = [{ value: "all", label: t("fingerprint.history.allTargets") }];
   const seen = new Set<string>();
   for (const record of records) {
     if (seen.has(record.target.key)) continue;
@@ -346,13 +363,13 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
     try {
       const result = await exportHistory({});
       if (downloadJson(result.fileName, result.json)) {
-        setExportStatus({ text: `已导出 ${result.fileName}`, tone: "normal" });
+        setExportStatus({ text: t("fingerprint.history.exported", { fileName: result.fileName }), tone: "normal" });
       } else {
         await copyText(result.json);
-        setExportStatus({ text: "已复制到剪贴板", tone: "normal" });
+        setExportStatus({ text: t("fingerprint.history.copied"), tone: "normal" });
       }
     } catch (error) {
-      setExportStatus({ text: `导出失败：${errorMessage(error)}`, tone: "error" });
+      setExportStatus({ text: t("fingerprint.history.exportFailed", { error: errorMessage(error) }), tone: "error" });
     }
   }
 
@@ -368,6 +385,7 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
           compact={compact}
           options={targetOptions}
           value={filterKey}
+          t={t}
           onChange={value => {
             setFilterKey(value);
             setSelectedId(null);
@@ -377,7 +395,7 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
           <ToolbarButton
             theme={theme}
             testID="fingerprint-export"
-            label="导出 JSON"
+            label={t("fingerprint.history.exportJson")}
             icon="Download"
             tone="normal"
             grow={compact}
@@ -388,7 +406,7 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
           <ToolbarButton
             theme={theme}
             testID="fingerprint-history-clear"
-            label="清空历史"
+            label={t("fingerprint.history.clearHistory")}
             icon="Trash2"
             tone="danger"
             grow={compact}
@@ -402,7 +420,7 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
           <Icon name="TriangleAlert" size={16} color={colors.statusWarning} />
           <Text style={{ flex: 1, color: colors.statusWarning, fontSize: small }}>
-            历史文件曾损坏，已隔离备份并从空列表恢复
+            {t("fingerprint.history.corruptWarning")}
           </Text>
         </View>
       ) : null}
@@ -415,16 +433,18 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
         </Text>
       ) : null}
       {actionError ? (
-        <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: small }}>{`操作失败：${actionError}`}</Text>
+        <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: small }}>
+          {t("fingerprint.history.actionFailed", { error: actionError })}
+        </Text>
       ) : null}
       {history.error && history.loaded ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text accessibilityRole="alert" style={{ flex: 1, color: colors.statusDanger, fontSize: small }}>
-            {`无法读取历史记录：${errorMessage(history.error)}`}
+            {t("fingerprint.history.loadFailed", { error: errorMessage(history.error) })}
           </Text>
           <Button theme={theme} onPress={() => { void history.retry(); }}
             style={{ minHeight: 32, paddingHorizontal: 10, justifyContent: "center", borderRadius: 8, backgroundColor: colors.surface2 }}>
-            <Text style={{ color: colors.foreground, fontSize: small }}>重试</Text>
+            <Text style={{ color: colors.foreground, fontSize: small }}>{t("common.retry")}</Text>
           </Button>
         </View>
       ) : null}
@@ -434,28 +454,28 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
   const emptyBox = (
     <View style={{ flex: 1, minHeight: 200, alignItems: "center", justifyContent: "center", padding: 24, gap: 8 }}>
       {loading ? (
-        <Text style={{ color: colors.foregroundMuted, fontSize: base }}>正在加载历史记录…</Text>
+        <Text style={{ color: colors.foregroundMuted, fontSize: base }}>{t("fingerprint.history.loading")}</Text>
       ) : history.error && !history.loaded ? (
         <>
           <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: base, textAlign: "center" }}>
-            {`无法读取历史记录：${errorMessage(history.error)}`}
+            {t("fingerprint.history.loadFailed", { error: errorMessage(history.error) })}
           </Text>
           <Button theme={theme} onPress={() => { void history.retry(); }}
             style={{ minHeight: compact ? 44 : 36, paddingHorizontal: 12, justifyContent: "center", borderRadius: 8, backgroundColor: colors.surface2 }}>
-            <Text style={{ color: colors.foreground, fontSize: base }}>重试</Text>
+            <Text style={{ color: colors.foreground, fontSize: base }}>{t("common.retry")}</Text>
           </Button>
         </>
       ) : filterKey !== "all" && records.length > 0 ? (
         <>
-          <Text style={{ color: colors.foregroundMuted, fontSize: base }}>该目标暂无历史记录。</Text>
+          <Text style={{ color: colors.foregroundMuted, fontSize: base }}>{t("fingerprint.history.targetEmpty")}</Text>
           <Button theme={theme} onPress={() => { setFilterKey("all"); setSelectedId(null); }}
             style={{ minHeight: compact ? 44 : 36, paddingHorizontal: 12, justifyContent: "center", borderRadius: 8, backgroundColor: colors.surface2 }}>
-            <Text style={{ color: colors.foreground, fontSize: base }}>查看全部</Text>
+            <Text style={{ color: colors.foreground, fontSize: base }}>{t("fingerprint.history.viewAll")}</Text>
           </Button>
         </>
       ) : (
         <Text style={{ color: colors.foregroundMuted, fontSize: base, textAlign: "center" }}>
-          暂无检测历史。完成一次检测后记录将自动保存在此处。
+          {t("fingerprint.history.empty")}
         </Text>
       )}
     </View>
@@ -465,7 +485,7 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
     if (!effectiveDetailId) {
       return (
         <View style={{ padding: 24, alignItems: "center" }}>
-          <Text style={{ color: colors.foregroundMuted, fontSize: base }}>从左侧选择一条历史记录查看详情。</Text>
+          <Text style={{ color: colors.foregroundMuted, fontSize: base }}>{t("fingerprint.history.selectRecord")}</Text>
         </View>
       );
     }
@@ -473,7 +493,7 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
       return (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 16 }}>
           <ActivityIndicator size="small" color={colors.accent} />
-          <Text style={{ color: colors.foregroundMuted, fontSize: base }}>正在读取历史记录…</Text>
+          <Text style={{ color: colors.foregroundMuted, fontSize: base }}>{t("fingerprint.history.loadingRecord")}</Text>
         </View>
       );
     }
@@ -481,11 +501,11 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
       return (
         <View style={{ padding: 16, gap: 8 }}>
           <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: base }}>
-            {`无法读取历史记录详情：${errorMessage(detailState.error)}`}
+            {t("fingerprint.history.loadDetailFailed", { error: errorMessage(detailState.error) })}
           </Text>
           <Button theme={theme} onPress={() => setDetailAttempt(value => value + 1)}
             style={{ alignSelf: "flex-start", minHeight: compact ? 44 : 36, paddingHorizontal: 12, justifyContent: "center", borderRadius: 8, backgroundColor: colors.surface2 }}>
-            <Text style={{ color: colors.foreground, fontSize: base }}>重试</Text>
+            <Text style={{ color: colors.foreground, fontSize: base }}>{t("common.retry")}</Text>
           </Button>
         </View>
       );
@@ -494,7 +514,7 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
     if (!record) {
       return (
         <View style={{ padding: 24, alignItems: "center" }}>
-          <Text style={{ color: colors.foregroundMuted, fontSize: base }}>记录不存在或已删除。</Text>
+          <Text style={{ color: colors.foregroundMuted, fontSize: base }}>{t("fingerprint.history.recordMissing")}</Text>
         </View>
       );
     }
@@ -506,18 +526,18 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
               theme={theme}
               testID="fingerprint-history-back"
               accessibilityRole="button"
-              accessibilityLabel="返回历史列表"
+              accessibilityLabel={t("fingerprint.history.backToListAria")}
               onPress={() => setSelectedId(null)}
               style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: 8, borderRadius: 8 }}
             >
               <Icon name="ArrowLeft" size={16} color={colors.foreground} />
-              <Text style={{ color: colors.foreground, fontSize: base }}>返回历史列表</Text>
+              <Text style={{ color: colors.foreground, fontSize: base }}>{t("fingerprint.history.backToList")}</Text>
             </Button>
             <Button
               theme={theme}
               testID="fingerprint-history-detail-delete"
               accessibilityRole="button"
-              accessibilityLabel="删除当前记录"
+              accessibilityLabel={t("fingerprint.history.deleteCurrentAria")}
               onPress={() => { void removeRecord(record.id); }}
               style={{
                 flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: 12,
@@ -525,20 +545,20 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
               }}
             >
               <Icon name="Trash2" size={16} color={colors.statusDanger} />
-              <Text style={{ color: colors.statusDanger, fontSize: base }}>删除</Text>
+              <Text style={{ color: colors.statusDanger, fontSize: base }}>{t("fingerprint.history.delete")}</Text>
             </Button>
           </View>
         ) : null}
-        <FingerprintResult theme={theme} compact={compact} record={record} header={<MetaBlock theme={theme} record={record} />} />
+        <FingerprintResult theme={theme} compact={compact} record={record} header={<MetaBlock theme={theme} record={record} t={t} />} />
       </View>
     );
   })();
 
   const confirmModal = confirmOpen ? (
-    <Modal title="清空检测历史" open onOpenChange={open => { if (!open) setConfirmOpen(false); }}>
+    <Modal title={t("fingerprint.history.clearTitle")} open onOpenChange={open => { if (!open) setConfirmOpen(false); }}>
       <Modal.Content contentContainerStyle={{ padding: 16, gap: 12 }}>
         <Text style={{ color: colors.foreground, fontSize: base }}>
-          {`将删除全部 ${records.length} 条检测记录，此操作不可撤销。`}
+          {t("fingerprint.history.clearConfirm", { count: records.length })}
         </Text>
         {actionError ? (
           <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: small }}>{actionError}</Text>
@@ -549,7 +569,7 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
             onPress={() => setConfirmOpen(false)}
             style={{ minHeight: compact ? 44 : 36, paddingHorizontal: 14, justifyContent: "center", borderRadius: 8, backgroundColor: colors.surface2 }}
           >
-            <Text style={{ color: colors.foreground, fontSize: base }}>取消</Text>
+            <Text style={{ color: colors.foreground, fontSize: base }}>{t("common.cancel")}</Text>
           </Button>
           <Button
             theme={theme}
@@ -562,7 +582,7 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
             }}
           >
             <Text style={{ color: colors.statusDanger, fontSize: base, fontWeight: "600" }}>
-              {clearing ? "正在清空…" : "确认清空"}
+              {clearing ? t("fingerprint.history.clearing") : t("fingerprint.history.clearConfirmButton")}
             </Text>
           </Button>
         </View>
@@ -602,6 +622,7 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
                         selected={selectedId === summary.id}
                         onSelect={() => setSelectedId(summary.id)}
                         onDelete={() => { void removeRecord(summary.id); }}
+                        t={t}
                       />
                     ))}
                   </ScrollView>
@@ -634,6 +655,7 @@ export function FingerprintHistory({ theme, compact }: { theme: Theme; compact: 
                   selected={effectiveDetailId === summary.id}
                   onSelect={() => setSelectedId(summary.id)}
                   onDelete={() => { void removeRecord(summary.id); }}
+                  t={t}
                 />
               ))}
             </ScrollView>

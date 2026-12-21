@@ -38,7 +38,7 @@ export function useAgentProfiles() {
     function failSubscription(error: unknown) {
       if (!active || subscriptionFailed.current) return;
       subscriptionFailed.current = true;
-      console.warn("配置事件订阅异常", error);
+      console.warn("Config event subscription error", error);
       refresh();
     }
 
@@ -59,7 +59,7 @@ export function useAgentProfiles() {
     return () => {
       active = false;
       unsubscribe();
-      void observation.release().catch((error: unknown) => console.error("释放配置订阅失败", error));
+      void observation.release().catch((error: unknown) => console.error("Failed to release config subscription", error));
     };
   }, [paseo, attempt]);
 

@@ -1,8 +1,9 @@
 /// <reference lib="dom" />
-import type { PluginSidebarViewProps } from "@getpaseo/plugin/client";
+import { useTranslation, type PluginSidebarViewProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { useLayoutEffect, useRef } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
+import { messages } from "./translations";
 
 export interface SidebarContextMenuItem {
   label: string;
@@ -27,6 +28,7 @@ const EDGE = 8;
 
 function SidebarActionSheet({ theme, title, workspaceName, items, onDismiss }: SidebarContextMenuProps) {
   const { colors, fontSize } = theme;
+  const { t } = useTranslation(messages);
   useLayoutEffect(() => {
     if (Platform.OS !== "web" || typeof window === "undefined") return;
     let armed = false;
@@ -61,7 +63,7 @@ function SidebarActionSheet({ theme, title, workspaceName, items, onDismiss }: S
       <Modal.Content contentContainerStyle={{ padding: 16, gap: 6 }}>
         {workspaceName && (
           <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: fontSize?.sm ?? 12, marginBottom: 4 }}>
-            {`工作区：${workspaceName}`}
+            {t("contextMenu.workspace", { name: workspaceName })}
           </Text>
         )}
         {items.map((item) => {
@@ -110,6 +112,7 @@ function DesktopSidebarContextMenu({ theme, x, y, title, workspaceName, items, o
     latestItems.current = items;
   });
   const { colors, fontSize } = theme;
+  const { t } = useTranslation(messages);
 
   useLayoutEffect(() => {
     const panel = ref.current;
@@ -198,7 +201,7 @@ function DesktopSidebarContextMenu({ theme, x, y, title, workspaceName, items, o
   }, [x, y]);
 
   return (
-    <div ref={ref} role="menu" data-testid="sidebar-context-menu" aria-label={`会话操作：${title}`} tabIndex={-1}
+    <div ref={ref} role="menu" data-testid="sidebar-context-menu" aria-label={t("contextMenu.actionsAria", { title })} tabIndex={-1}
       style={{
         position: "fixed", left: x, top: y, zIndex: 1000, minWidth: 188, maxWidth: 280, boxSizing: "border-box",
         padding: 4, display: "flex", flexDirection: "column", gap: 2, background: colors.surface1,
@@ -213,7 +216,7 @@ function DesktopSidebarContextMenu({ theme, x, y, title, workspaceName, items, o
         {workspaceName && (
           <span style={{ color: colors.foregroundMuted, fontSize: fontSize?.sm ?? 11,
             overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {`工作区：${workspaceName}`}
+            {t("contextMenu.workspace", { name: workspaceName })}
           </span>
         )}
       </div>

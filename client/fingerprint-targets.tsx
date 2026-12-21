@@ -1,4 +1,4 @@
-import { useRpc, useSettings, type PluginScreenProps } from "@getpaseo/plugin/client";
+import { useRpc, useSettings, useTranslation, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, ProviderIcon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useState, type ReactNode } from "react";
 import { Text, View, type TextInputProps } from "react-native";
@@ -17,6 +17,7 @@ import { deleteFingerprintPresetRpc, saveFingerprintPresetRpc } from "../shared/
 import { normalizeEndpoint, parseTargetKey, targetKey } from "../shared/fingerprint-target";
 import { fingerprintSettings } from "../shared/settings";
 import { Button } from "./agent-detail";
+import { messages, type Translate } from "./translations";
 import { errorMessage, targetKindLabel } from "./use-fingerprint";
 
 type Theme = PluginScreenProps["theme"];
@@ -263,21 +264,21 @@ export function resolveSelection(
   return preset ? presetSelection(preset) : selection;
 }
 
-export function selectionTitle(selection: TargetSelection): string {
+export function selectionTitle(selection: TargetSelection, t: Translate): string {
   switch (selection.kind) {
     case "paseo":
       return `${selection.providerLabel} · ${selection.model}`;
     case "profile":
-      return `${selection.name} · ${selection.resolvedModel ?? selection.model ?? "默认模型"}`;
+      return `${selection.name} · ${selection.resolvedModel ?? selection.model ?? t("fingerprint.targets.defaultModel")}`;
     case "preset":
       return `${selection.preset.name} · ${selection.preset.model}`;
     case "external":
-      return `${selection.model.trim() || "未填写模型"} @ ${selection.baseUrl.trim() || "未填写地址"}`;
+      return `${selection.model.trim() || t("fingerprint.targets.untitledModel")} @ ${selection.baseUrl.trim() || t("fingerprint.targets.untitledAddress")}`;
   }
 }
 
-export function selectionKindLabel(selection: TargetSelection): string {
-  return targetKindLabel(selection.kind);
+export function selectionKindLabel(selection: TargetSelection, t: Translate): string {
+  return targetKindLabel(selection.kind, t);
 }
 
 export function selectionClaimedModel(selection: TargetSelection): string {
@@ -293,7 +294,11 @@ export function selectionClaimedModel(selection: TargetSelection): string {
   }
 }
 
-export function buildRunTargetInput(selection: TargetSelection, claimedModelOverride?: string): { input: RunTargetInput } | { error: string } {
+export function buildRunTargetInput(
+  selection: TargetSelection,
+  claimedModelOverride: string | undefined,
+  t: Translate,
+): { input: RunTargetInput } | { error: string } {
   const override = claimedModelOverride?.trim() ?? "";
   switch (selection.kind) {
     case "paseo": {
@@ -311,9 +316,9 @@ export function buildRunTargetInput(selection: TargetSelection, claimedModelOver
       const model = selection.model.trim();
       const apiKey = selection.apiKey.trim();
       const claimedModel = selection.claimedModel.trim();
-      if (!baseUrl) return { error: "API 地址不能为空" };
-      if (!model) return { error: "模型不能为空" };
-      if (!apiKey) return { error: "API Key 不能为空" };
+      if (!baseUrl) return { error: t("fingerprint.targets.apiUrlRequired") };
+      if (!model) return { error: t("fingerprint.targets.modelRequired") };
+      if (!apiKey) return { error: t("fingerprint.targets.apiKeyRequired") };
       return {
         input: {
           kind: "external",
@@ -328,26 +333,18 @@ export function buildRunTargetInput(selection: TargetSelection, claimedModelOver
   }
 }
 
-function presetApiLabel(preset: PresetView): string {
+function presetApiLabel(preset: PresetView, t: Translate): string {
   if (preset.api !== "auto") return preset.api;
   if (preset.detectedApi) return preset.detectedApi;
-  return "自动";
+  return t("fingerprint.targets.apiAuto");
 }
 
-function providerStatusLabel(status: PaseoModelTarget["providerStatus"]): string {
-  if (status === "ready") return "就绪";
-  if (status === "loading") return "加载中";
-  if (status === "error") return "连接出错";
-  return "不可用";
+function providerStatusLabel(status: PaseoModelTarget["providerStatus"], t: Translate): string {
+  if (status === "ready") return t("fingerprint.targets.provider.ready");
+  if (status === "loading") return t("fingerprint.targets.provider.loading");
+  if (status === "error") return t("fingerprint.targets.provider.error");
+  return t("fingerprint.targets.provider.unavailable");
 }
-
-const API_OPTIONS: { value: ApiChoice; label: string }[] = [
-  { value: "auto", label: "自动" },
-  { value: "responses", label: "Responses" },
-  { value: "chat_completions", label: "Chat" },
-  { value: "messages", label: "Msg" },
-  { value: "gemini", label: "Gemini" },
-];
 
 function LabeledField({ theme, label, children }: { theme: Theme; label: string; children: ReactNode }) {
   const { colors, fontSize } = theme;
@@ -366,10 +363,18 @@ export function ApiChoiceRow({ theme, compact, value, onChange, testPrefix }: {
   onChange(value: ApiChoice): void;
   testPrefix: string;
 }) {
+  const { t } = useTranslation(messages);
   const { colors, fontSize } = theme;
+  const apiOptions: { value: ApiChoice; label: string }[] = [
+    { value: "auto", label: t("fingerprint.targets.apiAuto") },
+    { value: "responses", label: "Responses" },
+    { value: "chat_completions", label: "Chat" },
+    { value: "messages", label: "Msg" },
+    { value: "gemini", label: "Gemini" },
+  ];
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
-      {API_OPTIONS.map(option => {
+      {apiOptions.map(option => {
         const active = option.value === value;
         return (
           <Button
@@ -511,7 +516,7 @@ interface TargetDescriptor {
   model?: PaseoModelTarget;
 }
 
-function describeAll(targets: TargetsResult): TargetDescriptor[] {
+function describeAll(targets: TargetsResult, t: Translate): TargetDescriptor[] {
   const items: TargetDescriptor[] = [];
   for (const model of targets.models) {
     items.push({
@@ -530,20 +535,20 @@ function describeAll(targets: TargetsResult): TargetDescriptor[] {
       searchText: `${profile.name} ${profile.provider} ${profile.model ?? ""} ${profile.resolvedModel ?? ""} ${profile.profileId}`,
       selection: profileSelection(profile),
       title: profile.name,
-      subtitle: profile.error ?? `${profile.provider} / ${profile.resolvedModel ?? profile.model ?? "默认模型"}`,
+      subtitle: profile.error ?? `${profile.provider} / ${profile.resolvedModel ?? profile.model ?? t("fingerprint.targets.defaultModel")}`,
       subtitleTone: profile.error ? "danger" : "muted",
-      favoriteTitle: `${profile.name} (配置文件)`,
+      favoriteTitle: t("fingerprint.targets.favoriteProfile", { name: profile.name }),
       disabled: !!profile.error,
       profile,
     });
   }
   for (const preset of targets.presets) {
     items.push({
-      searchText: `${preset.name} ${preset.baseUrl} ${preset.model} ${preset.api} ${preset.claimedModel} ${presetApiLabel(preset)}`,
+      searchText: `${preset.name} ${preset.baseUrl} ${preset.model} ${preset.api} ${preset.claimedModel} ${presetApiLabel(preset, t)}`,
       selection: presetSelection(preset),
       title: preset.name,
-      subtitle: `${preset.model} · ${presetApiLabel(preset)}`,
-      favoriteTitle: `${preset.name} (预设)`,
+      subtitle: `${preset.model} · ${presetApiLabel(preset, t)}`,
+      favoriteTitle: t("fingerprint.targets.favoritePreset", { name: preset.name }),
       preset,
     });
   }
@@ -560,6 +565,7 @@ function PresetEditorModal({
   onClose(): void;
   onSaved(): void;
 }) {
+  const { t } = useTranslation(messages);
   const { colors, fontSize } = theme;
   const savePreset = useRpc(saveFingerprintPresetRpc);
   const [name, setName] = useState(editing?.name ?? "");
@@ -582,21 +588,21 @@ function PresetEditorModal({
 
   async function submit() {
     if (saving) return;
-    if (!name.trim()) { setError("预设名称不能为空"); return; }
-    if (!baseUrl.trim()) { setError("API 地址不能为空"); return; }
-    if (!model.trim()) { setError("模型不能为空"); return; }
+    if (!name.trim()) { setError(t("fingerprint.targets.presetNameRequired")); return; }
+    if (!baseUrl.trim()) { setError(t("fingerprint.targets.apiUrlRequired")); return; }
+    if (!model.trim()) { setError(t("fingerprint.targets.modelRequired")); return; }
     const useKeep = !!editing && keepSecret;
     let secret: PresetSaveInput["secret"];
     if (useKeep) {
       secret = { kind: "keep" };
     } else if (secretMode === "env") {
       const env = envName.trim();
-      if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(env)) { setError("环境变量名无效"); return; }
+      if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(env)) { setError(t("fingerprint.targets.envInvalid")); return; }
       secret = { kind: "env", name: env };
     } else {
-      if (!dpapiCapable) { setError("当前平台仅支持环境变量引用方式保存密钥，或使用一次性外部 API 检测。"); return; }
+      if (!dpapiCapable) { setError(t("fingerprint.targets.dpapiUnsupported")); return; }
       const key = apiKey.trim();
-      if (!key) { setError("API Key 不能为空"); return; }
+      if (!key) { setError(t("fingerprint.targets.apiKeyRequired")); return; }
       secret = { kind: "dpapi", apiKey: key };
     }
     const input: PresetSaveInput = {
@@ -648,36 +654,36 @@ function PresetEditorModal({
   };
 
   return (
-    <Modal title={editing ? "编辑外部预设" : "新建外部预设"} open onOpenChange={open => { if (!open) onClose(); }}>
+    <Modal title={editing ? t("fingerprint.targets.presetEditTitle") : t("fingerprint.targets.presetNewTitle")} open onOpenChange={open => { if (!open) onClose(); }}>
       <Modal.Content contentContainerStyle={{ padding: compact ? 12 : 16, gap: compact ? 8 : 12 }} style={{ flexShrink: 1, minHeight: 0 }}>
         <ScrollView style={{ flexShrink: 1, minHeight: 0 }} contentContainerStyle={{ gap: compact ? 8 : 12 }} keyboardShouldPersistTaps="handled">
-          <LabeledField theme={theme} label="预设名称 *">
-            <TextField theme={theme} compact={compact} testID="fingerprint-preset-name" accessibilityLabel="预设名称" value={name}
-              onChangeText={setName} maxLength={80} placeholder="例如：官方生产 API" />
+          <LabeledField theme={theme} label={t("fingerprint.targets.presetNameLabel")}>
+            <TextField theme={theme} compact={compact} testID="fingerprint-preset-name" accessibilityLabel={t("fingerprint.targets.presetNameAria")} value={name}
+              onChangeText={setName} maxLength={80} placeholder={t("fingerprint.targets.presetNamePlaceholder")} />
           </LabeledField>
-          <LabeledField theme={theme} label="接口地址 *">
-            <TextField theme={theme} compact={compact} testID="fingerprint-preset-base-url" accessibilityLabel="接口地址" value={baseUrl}
+          <LabeledField theme={theme} label={t("fingerprint.targets.baseUrlLabel")}>
+            <TextField theme={theme} compact={compact} testID="fingerprint-preset-base-url" accessibilityLabel={t("fingerprint.targets.baseUrlAria")} value={baseUrl}
               onChangeText={setBaseUrl} maxLength={2048} placeholder="https://api.openai.com/v1" autoCapitalize="none" autoCorrect={false} />
           </LabeledField>
-          <LabeledField theme={theme} label="模型 ID *">
-            <TextField theme={theme} compact={compact} testID="fingerprint-preset-model" accessibilityLabel="模型 ID" value={model}
+          <LabeledField theme={theme} label={t("fingerprint.targets.modelIdLabel")}>
+            <TextField theme={theme} compact={compact} testID="fingerprint-preset-model" accessibilityLabel={t("fingerprint.targets.modelIdAria")} value={model}
               onChangeText={setModel} maxLength={256} placeholder="gpt-4o" autoCapitalize="none" autoCorrect={false} />
           </LabeledField>
-          <LabeledField theme={theme} label="接口协议">
+          <LabeledField theme={theme} label={t("fingerprint.targets.apiProtocol")}>
             <ApiChoiceRow theme={theme} compact={compact} value={api} onChange={setApi} testPrefix="fingerprint-preset-api" />
             {editing?.detectedApi ? (
-              <Text style={caption}>{`已探测为 ${editing.detectedApi}`}</Text>
+              <Text style={caption}>{t("fingerprint.targets.detectedApi", { api: editing.detectedApi })}</Text>
             ) : null}
           </LabeledField>
-          <LabeledField theme={theme} label="声明模型（选填）">
-            <TextField theme={theme} compact={compact} testID="fingerprint-preset-claimed" accessibilityLabel="声明模型" value={claimedModel}
-              onChangeText={setClaimedModel} maxLength={512} placeholder="留空则使用模型 ID" autoCapitalize="none" autoCorrect={false} />
+          <LabeledField theme={theme} label={t("fingerprint.targets.claimedOptional")}>
+            <TextField theme={theme} compact={compact} testID="fingerprint-preset-claimed" accessibilityLabel={t("fingerprint.targets.claimedAria")} value={claimedModel}
+              onChangeText={setClaimedModel} maxLength={512} placeholder={t("fingerprint.targets.claimedPlaceholderId")} autoCapitalize="none" autoCorrect={false} />
           </LabeledField>
-          <LabeledField theme={theme} label="思考强度（选填）">
-            <TextField theme={theme} compact={compact} testID="fingerprint-preset-effort" accessibilityLabel="思考强度" value={effort}
-              onChangeText={setEffort} maxLength={32} placeholder="留空为默认，如 low / high" autoCapitalize="none" autoCorrect={false} />
+          <LabeledField theme={theme} label={t("fingerprint.targets.effortOptional")}>
+            <TextField theme={theme} compact={compact} testID="fingerprint-preset-effort" accessibilityLabel={t("fingerprint.targets.effortAria")} value={effort}
+              onChangeText={setEffort} maxLength={32} placeholder={t("fingerprint.targets.effortPlaceholder")} autoCapitalize="none" autoCorrect={false} />
           </LabeledField>
-          <LabeledField theme={theme} label="密钥方式">
+          <LabeledField theme={theme} label={t("fingerprint.targets.secretMethod")}>
             <View style={{ gap: 8 }}>
               {editing && (
                 <Button
@@ -698,27 +704,27 @@ function PresetEditorModal({
                   }}
                 >
                   <Icon name={keepSecret ? "Check" : "Square"} size={16} color={keepSecret ? colors.statusSuccess : colors.foregroundMuted} />
-                  <Text style={base}>保持已保存密钥</Text>
+                  <Text style={base}>{t("fingerprint.targets.keepSecret")}</Text>
                 </Button>
               )}
               {!editing || !keepSecret ? (
                 <>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                    {secretOption("env", "环境变量")}
-                    {dpapiCapable && secretOption("dpapi", "系统加密(DPAPI)")}
+                    {secretOption("env", t("fingerprint.targets.secretEnv"))}
+                    {dpapiCapable && secretOption("dpapi", t("fingerprint.targets.secretDpapi"))}
                   </View>
                   {!dpapiCapable && (
-                    <Text style={caption}>当前平台仅支持环境变量引用方式保存密钥，或使用一次性外部 API 检测。</Text>
+                    <Text style={caption}>{t("fingerprint.targets.dpapiUnsupported")}</Text>
                   )}
                   {secretMode === "env" ? (
-                    <LabeledField theme={theme} label="变量名">
-                      <TextField theme={theme} compact={compact} testID="fingerprint-preset-env-name" accessibilityLabel="环境变量名" value={envName}
+                    <LabeledField theme={theme} label={t("fingerprint.targets.envNameLabel")}>
+                      <TextField theme={theme} compact={compact} testID="fingerprint-preset-env-name" accessibilityLabel={t("fingerprint.targets.envNameAria")} value={envName}
                         onChangeText={setEnvName} maxLength={128} placeholder="OPENAI_API_KEY" autoCapitalize="characters" autoCorrect={false} />
                     </LabeledField>
                   ) : (
-                    <LabeledField theme={theme} label="API Key">
-                      <TextField theme={theme} compact={compact} testID="fingerprint-preset-api-key" accessibilityLabel="API Key" value={apiKey}
-                        onChangeText={setApiKey} secureTextEntry={true} maxLength={4096} placeholder="仅保存在本机加密存储中"
+                    <LabeledField theme={theme} label={t("fingerprint.targets.apiKey")}>
+                      <TextField theme={theme} compact={compact} testID="fingerprint-preset-api-key" accessibilityLabel={t("fingerprint.targets.apiKey")} value={apiKey}
+                        onChangeText={setApiKey} secureTextEntry={true} maxLength={4096} placeholder={t("fingerprint.targets.apiKeyPlaceholder")}
                         autoCapitalize="none" autoCorrect={false} />
                     </LabeledField>
                   )}
@@ -739,7 +745,7 @@ function PresetEditorModal({
               backgroundColor: colors.surface2,
             }}
           >
-            <Text style={base}>取消</Text>
+            <Text style={base}>{t("common.cancel")}</Text>
           </Button>
           <Button
             theme={theme}
@@ -751,7 +757,7 @@ function PresetEditorModal({
               backgroundColor: colors.accent,
             }}
           >
-            <Text style={[base, { color: colors.accentForeground }]}>{saving ? "保存中…" : "保存预设"}</Text>
+            <Text style={[base, { color: colors.accentForeground }]}>{saving ? t("fingerprint.targets.saving") : t("fingerprint.targets.save")}</Text>
           </Button>
         </View>
       </Modal.Content>
@@ -773,6 +779,7 @@ export function FingerprintTargets({
   onExternalToggle(): void;
   onExternalChange(patch: Partial<ExternalDraft>): void;
 }) {
+  const { t } = useTranslation(messages);
   const { colors, fontSize } = theme;
   const base = fontSize?.base ?? 14;
   const small = fontSize?.sm ?? 12;
@@ -805,7 +812,7 @@ export function FingerprintTargets({
 
   const minHeight = compact ? 44 : 36;
   const groupTitle = { color: colors.foregroundMuted, fontSize: small, fontWeight: "600" as const };
-  const all = data ? describeAll(data) : [];
+  const all = data ? describeAll(data, t) : [];
   const searching = query.trim().length > 0;
   const filtered = searching ? (() => {
     const lower = query.trim().toLowerCase();
@@ -844,7 +851,9 @@ export function FingerprintTargets({
         testID={favoriteRow ? `fingerprint-favorite-row-star-${key}` : `fingerprint-favorite-${key}`}
         icon={favorited ? "Star" : "StarOff"}
         color={favorited ? colors.accent : colors.foregroundMuted}
-        label={favorited ? `取消收藏 ${item.title}` : `收藏 ${item.title}`}
+        label={favorited
+          ? t("fingerprint.targets.favoriteRemove", { title: item.title })
+          : t("fingerprint.targets.favoriteAdd", { title: item.title })}
         onPress={() => { void toggleFavorite(key); }}
       />
     );
@@ -858,15 +867,17 @@ export function FingerprintTargets({
       : `fingerprint-target-${key ?? "external"}`;
     const disabled = !!item.disabled || (item.model ? item.model.providerStatus !== "ready" || !item.model.enabled : false);
     const statusText = item.model
-      ? (item.model.providerStatus !== "ready" ? providerStatusLabel(item.model.providerStatus) : !item.model.enabled ? "不可用" : undefined)
+      ? (item.model.providerStatus !== "ready"
+          ? providerStatusLabel(item.model.providerStatus, t)
+          : !item.model.enabled ? t("fingerprint.targets.provider.unavailable") : undefined)
       : undefined;
     const trailing = options.favoriteRow ? starTrailing(item, disabled, true) : item.preset ? (
       <View style={{ flexDirection: "row", alignItems: "center" }}>
         {starTrailing(item, disabled)}
         <RowIconButton theme={theme} compact={compact} testID={`fingerprint-preset-edit-${item.preset.id}`} icon="Pencil"
-          label={`编辑预设 ${item.preset.name}`} onPress={() => setPresetEditor({ editing: item.preset ?? null })} />
+          label={t("fingerprint.targets.editPresetAria", { name: item.preset.name })} onPress={() => setPresetEditor({ editing: item.preset ?? null })} />
         <RowIconButton theme={theme} compact={compact} testID={`fingerprint-preset-delete-${item.preset.id}`} icon="Trash2"
-          color={colors.statusDanger} label={`删除预设 ${item.preset.name}`} onPress={() => { void removePreset(item.preset?.id ?? ""); }} />
+          color={colors.statusDanger} label={t("fingerprint.targets.deletePresetAria", { name: item.preset.name })} onPress={() => { void removePreset(item.preset?.id ?? ""); }} />
       </View>
     ) : starTrailing(item, disabled);
     return (
@@ -882,7 +893,9 @@ export function FingerprintTargets({
         disabled={disabled}
         statusText={statusText}
         indent={options.indent}
-        rowLabel={`${item.title}${statusText ? `，${statusText}` : ""}`}
+        rowLabel={statusText
+          ? t("fingerprint.targets.rowLabelWithStatus", { title: item.title, status: statusText })
+          : t("fingerprint.targets.rowLabel", { title: item.title })}
         onPress={() => {
           if (!disabled) {
             onSelect(item.selection);
@@ -918,8 +931,8 @@ export function FingerprintTargets({
       <Icon name="Search" size={16} color={colors.foregroundMuted} />
       <TextInput
         testID="fingerprint-target-search"
-        accessibilityLabel="搜索目标"
-        placeholder="搜索模型、配置、预设…"
+        accessibilityLabel={t("fingerprint.targets.searchAria")}
+        placeholder={t("fingerprint.targets.searchPlaceholder")}
         placeholderTextColor={colors.foregroundMuted}
         value={query}
         onChangeText={setQuery}
@@ -935,7 +948,7 @@ export function FingerprintTargets({
       theme={theme}
       testID="fingerprint-target-refresh"
       accessibilityRole="button"
-      accessibilityLabel="刷新目标列表"
+      accessibilityLabel={t("fingerprint.targets.refreshAria")}
       disabled={targets.loading}
       onPress={() => targets.refresh()}
       style={{
@@ -945,7 +958,7 @@ export function FingerprintTargets({
       }}
     >
       <Icon name="RefreshCw" size={14} color={colors.foreground} />
-      <Text style={{ color: colors.foreground, fontSize: small }}>刷新</Text>
+      <Text style={{ color: colors.foreground, fontSize: small }}>{t("fingerprint.targets.refresh")}</Text>
     </Button>
   );
 
@@ -957,40 +970,40 @@ export function FingerprintTargets({
       </View>
       {settings.status === "ready" && settings.saveError ? (
         <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: small }}>
-          {`收藏保存失败：${settings.saveError}`}
+          {t("fingerprint.targets.favoritesSaveFailed", { error: settings.saveError })}
         </Text>
       ) : null}
       {targets.error && data ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text accessibilityRole="alert" style={{ flex: 1, color: colors.statusDanger, fontSize: small }}>
-            {`无法读取目标列表：${errorMessage(targets.error)}。请检查主机连接后重试。`}
+            {t("fingerprint.targets.loadFailed", { error: errorMessage(targets.error) })}
           </Text>
           <Button theme={theme} onPress={() => targets.retry()}
             style={{ minHeight: 32, paddingHorizontal: 10, justifyContent: "center", borderRadius: 8, backgroundColor: colors.surface2 }}>
-            <Text style={{ color: colors.foreground, fontSize: small }}>重试</Text>
+            <Text style={{ color: colors.foreground, fontSize: small }}>{t("common.retry")}</Text>
           </Button>
         </View>
       ) : null}
       {!data && targets.loading ? (
-        <Text style={{ color: colors.foregroundMuted, fontSize: base }}>正在加载目标列表…</Text>
+        <Text style={{ color: colors.foregroundMuted, fontSize: base }}>{t("fingerprint.targets.loadingTargets")}</Text>
       ) : null}
       {!data && targets.error ? (
         <View style={{ gap: 8 }}>
           <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: base }}>
-            {`无法读取目标列表：${errorMessage(targets.error)}。请检查主机连接后重试。`}
+            {t("fingerprint.targets.loadFailed", { error: errorMessage(targets.error) })}
           </Text>
           <Button theme={theme} onPress={() => targets.retry()}
             style={{ alignSelf: "flex-start", minHeight, paddingHorizontal: 12, justifyContent: "center", borderRadius: 8, backgroundColor: colors.surface2 }}>
-            <Text style={{ color: colors.foreground, fontSize: base }}>重试</Text>
+            <Text style={{ color: colors.foreground, fontSize: base }}>{t("common.retry")}</Text>
           </Button>
         </View>
       ) : null}
       {data && searching && !hasVisible ? (
         <View style={{ alignItems: "center", paddingVertical: 16, gap: 8 }}>
-          <Text style={{ color: colors.foregroundMuted, fontSize: base }}>没有符合条件的目标。</Text>
+          <Text style={{ color: colors.foregroundMuted, fontSize: base }}>{t("fingerprint.targets.noMatches")}</Text>
           <Button theme={theme} onPress={() => setQuery("")}
             style={{ minHeight, paddingHorizontal: 12, justifyContent: "center", borderRadius: 8, backgroundColor: colors.surface2 }}>
-            <Text style={{ color: colors.foreground, fontSize: base }}>清除筛选</Text>
+            <Text style={{ color: colors.foreground, fontSize: base }}>{t("fingerprint.targets.clearFilter")}</Text>
           </Button>
         </View>
       ) : null}
@@ -999,7 +1012,7 @@ export function FingerprintTargets({
           {favoriteItems.length > 0 && (
             <View style={{ gap: 2 }}>
               <View style={{ paddingHorizontal: 8, paddingVertical: 4 }}>
-                <Text style={groupTitle}>{`收藏 (${favoriteItems.length})`}</Text>
+                <Text style={groupTitle}>{t("fingerprint.targets.favoritesGroup", { count: favoriteItems.length })}</Text>
               </View>
               {favoriteItems.map(item => renderTarget(item, { favoriteRow: true }))}
             </View>
@@ -1007,13 +1020,13 @@ export function FingerprintTargets({
           {providerOrder.length > 0 && (
             <View style={{ gap: 2 }}>
               <View style={{ paddingHorizontal: 8, paddingVertical: 4 }}>
-                <Text style={groupTitle}>Paseo 模型</Text>
+                <Text style={groupTitle}>{t("fingerprint.targets.paseoModels")}</Text>
               </View>
               {providerOrder.map(provider => {
                 const group = providerModels.get(provider);
                 if (!group) return null;
                 const disabledProvider = group.status !== "ready";
-                const statusLabel = providerStatusLabel(group.status);
+                const statusLabel = providerStatusLabel(group.status, t);
                 return (
                   <View key={provider} style={{ gap: 2 }}>
                     <View style={{
@@ -1027,7 +1040,9 @@ export function FingerprintTargets({
                           : group.status === "loading" ? colors.foregroundMuted : colors.statusDanger,
                         fontSize: small,
                       }}>
-                        {`（${statusLabel}${disabledProvider ? " - 禁用" : ""}）`}
+                        {disabledProvider
+                          ? t("fingerprint.targets.providerStatusDisabled", { status: statusLabel })
+                          : t("fingerprint.targets.providerStatus", { status: statusLabel })}
                       </Text>
                     </View>
                     {group.models.map(item => renderTarget(item, { indent: true }))}
@@ -1039,19 +1054,19 @@ export function FingerprintTargets({
           {profileItems.length > 0 && (
             <View style={{ gap: 2 }}>
               <View style={{ paddingHorizontal: 8, paddingVertical: 4 }}>
-                <Text style={groupTitle}>配置文件</Text>
+                <Text style={groupTitle}>{t("fingerprint.targets.profilesGroup")}</Text>
               </View>
               {profileItems.map(item => renderTarget(item))}
             </View>
           )}
           <View style={{ gap: 2 }}>
             <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingVertical: 4, gap: 8 }}>
-              <Text style={[groupTitle, { flex: 1 }]}>外部预设</Text>
+              <Text style={[groupTitle, { flex: 1 }]}>{t("fingerprint.targets.presetsGroup")}</Text>
               <Button
                 theme={theme}
                 testID="fingerprint-preset-new"
                 accessibilityRole="button"
-                accessibilityLabel="新建外部预设"
+                accessibilityLabel={t("fingerprint.targets.newPresetAria")}
                 onPress={() => { setPresetError(null); setPresetEditor({ editing: null }); }}
                 style={{
                   flexDirection: "row", alignItems: "center", gap: 4, minHeight: compact ? 36 : 28,
@@ -1059,12 +1074,12 @@ export function FingerprintTargets({
                 }}
               >
                 <Icon name="Plus" size={14} color={colors.foreground} />
-                <Text style={{ color: colors.foreground, fontSize: small }}>新建</Text>
+                <Text style={{ color: colors.foreground, fontSize: small }}>{t("fingerprint.targets.newPreset")}</Text>
               </Button>
             </View>
             {presetError ? (
               <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: small, paddingHorizontal: 8 }}>
-                {`预设操作失败：${presetError}`}
+                {t("fingerprint.targets.presetError", { error: presetError })}
               </Text>
             ) : null}
             {presetItems.map(item => renderTarget(item))}
@@ -1086,17 +1101,17 @@ export function FingerprintTargets({
         >
           <Icon name={external.expanded ? "ChevronDown" : "ChevronRight"} size={16} color={colors.foregroundMuted} />
           <Text style={{ flex: 1, color: colors.foreground, fontSize: base, fontWeight: "600" }}>
-            一次性外部 API（不保存密钥）
+            {t("fingerprint.targets.externalToggle")}
           </Text>
         </Button>
         {external.expanded ? (
           <View style={{ gap: 10 }}>
-            <LabeledField theme={theme} label="Base URL">
+            <LabeledField theme={theme} label={t("fingerprint.targets.baseUrl")}>
               <TextField
                 theme={theme}
                 compact={compact}
                 testID="fingerprint-external-base-url"
-                accessibilityLabel="Base URL"
+                accessibilityLabel={t("fingerprint.targets.baseUrl")}
                 value={external.draft.baseUrl}
                 onChangeText={text => onExternalChange({ baseUrl: text })}
                 placeholder="https://api.openai.com/v1"
@@ -1104,12 +1119,12 @@ export function FingerprintTargets({
                 autoCorrect={false}
               />
             </LabeledField>
-            <LabeledField theme={theme} label="模型 ID">
+            <LabeledField theme={theme} label={t("fingerprint.targets.modelIdAria")}>
               <TextField
                 theme={theme}
                 compact={compact}
                 testID="fingerprint-external-model"
-                accessibilityLabel="外部模型 ID"
+                accessibilityLabel={t("fingerprint.targets.externalModelAria")}
                 value={external.draft.model}
                 onChangeText={text => onExternalChange({ model: text })}
                 placeholder="gpt-4o"
@@ -1117,7 +1132,7 @@ export function FingerprintTargets({
                 autoCorrect={false}
               />
             </LabeledField>
-            <LabeledField theme={theme} label="接口协议">
+            <LabeledField theme={theme} label={t("fingerprint.targets.apiProtocol")}>
               <ApiChoiceRow
                 theme={theme}
                 compact={compact}
@@ -1126,29 +1141,29 @@ export function FingerprintTargets({
                 testPrefix="fingerprint-external-api"
               />
             </LabeledField>
-            <LabeledField theme={theme} label="API Key">
+            <LabeledField theme={theme} label={t("fingerprint.targets.apiKey")}>
               <TextField
                 theme={theme}
                 compact={compact}
                 testID="fingerprint-external-api-key"
-                accessibilityLabel="API Key"
+                accessibilityLabel={t("fingerprint.targets.apiKey")}
                 value={external.draft.apiKey}
                 onChangeText={text => onExternalChange({ apiKey: text })}
                 secureTextEntry={true}
-                placeholder="仅存于本次检测内存，不保存"
+                placeholder={t("fingerprint.targets.externalApiKeyPlaceholder")}
                 autoCapitalize="none"
                 autoCorrect={false}
               />
             </LabeledField>
-            <LabeledField theme={theme} label="声明模型（选填）">
+            <LabeledField theme={theme} label={t("fingerprint.targets.claimedOptional")}>
               <TextField
                 theme={theme}
                 compact={compact}
                 testID="fingerprint-external-claimed"
-                accessibilityLabel="外部声明模型"
+                accessibilityLabel={t("fingerprint.targets.externalClaimedAria")}
                 value={external.draft.claimedModel}
                 onChangeText={text => onExternalChange({ claimedModel: text })}
-                placeholder="留空则使用模型 ID"
+                placeholder={t("fingerprint.targets.claimedPlaceholderId")}
                 autoCapitalize="none"
                 autoCorrect={false}
               />
@@ -1166,24 +1181,24 @@ export function FingerprintTargets({
     }}>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text style={{ color: colors.foreground, fontSize: base, fontWeight: "600" }}>
-          {`当前目标：${selection ? selectionTitle(selection) : "未选择"}`}
+          {t("fingerprint.targets.currentTarget", { title: selection ? selectionTitle(selection, t) : t("fingerprint.targets.noSelection") })}
         </Text>
         <Text style={{ color: colors.foregroundMuted, fontSize: small }}>
-          {selection ? selectionKindLabel(selection) : "尚未选择检测目标"}
+          {selection ? selectionKindLabel(selection, t) : t("fingerprint.targets.noTargetSelected")}
         </Text>
       </View>
       <Button
         theme={theme}
         testID="fingerprint-target-toggle"
         accessibilityRole="button"
-        accessibilityLabel="更换目标"
+        accessibilityLabel={t("fingerprint.targets.changeTargetAria")}
         onPress={() => setOpen(value => !value)}
         style={{
           minHeight: 44, paddingHorizontal: 12, justifyContent: "center", borderRadius: 8,
           backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border,
         }}
       >
-        <Text style={{ color: colors.foreground, fontSize: base }}>更换目标</Text>
+        <Text style={{ color: colors.foreground, fontSize: base }}>{t("fingerprint.targets.changeTarget")}</Text>
       </Button>
     </View>
   ) : null;

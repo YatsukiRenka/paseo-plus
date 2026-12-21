@@ -1,9 +1,10 @@
-import { getPaseoClient, useSettings } from "@getpaseo/plugin/client";
+import { getPaseoClient, useSettings, useTranslation } from "@getpaseo/plugin/client";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { pinSettings } from "../shared/pin-settings";
 import { sessionKey, togglePin } from "../shared/pins";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "../shared/types";
 import type { HostSummary } from "../shared/visibility";
+import { messages } from "./translations";
 import {
   archiveTargets, canFollowUpArchiveWorkspace, workspaceArchiveTargets,
   type ArchiveTarget, type AgentArchiveTarget, type WorkspaceArchiveTarget,
@@ -41,6 +42,7 @@ export function useArchive(
   agents: readonly PluginAgentSnapshot[],
   activityReady?: ReadonlySet<string>,
 ) {
+  const { t } = useTranslation(messages);
   const resolveAgent = useMemo(
     () => archiveTargets(hosts, agents, workspaces, activityReady),
     [hosts, agents, workspaces, activityReady],
@@ -65,7 +67,7 @@ export function useArchive(
     latest.current = { resolveAgent, resolveWorkspace, checkFollowUp, target };
     if (target && !valid && !submitting.current) {
       setTarget(null);
-      setError("主机或会话状态已变化，已取消归档。");
+      setError(t("sidebar.archive.stateChanged"));
     }
   }, [target, valid, resolveAgent, resolveWorkspace, checkFollowUp]);
 
@@ -103,7 +105,7 @@ export function useArchive(
         if (active.workspace) {
           const ws = latest.current.checkFollowUp(active.workspace, agent.id);
           if (!ws) {
-            setError("工作区状态已变化，仅归档了所选会话，未归档工作区。");
+            setError(t("sidebar.archive.workspaceChanged"));
           } else {
             const res = await getPaseoClient(agent.hostId).workspaces.ref(ws.id).archive();
             if (res?.error) throw new Error(res.error);
@@ -114,10 +116,10 @@ export function useArchive(
       if (!(reason instanceof Error)) throw reason;
       if (active.kind === "workspace") {
         const ws = active.workspace;
-        setError(`归档工作区「${ws.title || ws.name || ws.id}」失败：${reason.message}`);
+        setError(t("sidebar.archive.workspaceFailed", { name: ws.title || ws.name || ws.id, message: reason.message }));
       } else {
         const { agent } = active;
-        setError(`归档「${agent.title || agent.id}」失败：${reason.message}`);
+        setError(t("sidebar.archive.sessionFailed", { name: agent.title || agent.id, message: reason.message }));
       }
     } finally {
       submitting.current = false;

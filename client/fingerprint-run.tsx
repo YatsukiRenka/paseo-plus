@@ -1,4 +1,4 @@
-import type { PluginScreenProps } from "@getpaseo/plugin/client";
+import { useTranslation, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
@@ -24,6 +24,7 @@ import {
   type ExternalDraft,
   type TargetSelection,
 } from "./fingerprint-targets";
+import { messages, type Translate } from "./translations";
 import {
   errorMessage,
   formatDuration,
@@ -124,11 +125,12 @@ function SegmentGroup({ theme, options, value, onChange, compact }: {
   );
 }
 
-function SampleProgressCard({ theme, compact, sample, flex }: {
+function SampleProgressCard({ theme, compact, sample, flex, t }: {
   theme: Theme;
   compact: boolean;
   sample: SampleProgress;
   flex: boolean;
+  t: Translate;
 }) {
   const { colors, fontSize } = theme;
   const base = fontSize?.base ?? 14;
@@ -167,10 +169,10 @@ function SampleProgressCard({ theme, compact, sample, flex }: {
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         {indicator}
         <Text style={{ flex: 1, minWidth: 0, color: colors.foreground, fontSize: base, fontWeight: "600" }}>
-          {`样本 ${sample.index + 1} · ${languageLabel(sample.language)}`}
+          {t("fingerprint.run.sampleLabel", { index: sample.index + 1, language: languageLabel(sample.language, t) })}
         </Text>
         <Text style={{ color: tone, fontSize: small, fontWeight: "600" }}>
-          {sampleStateLabel(state)}
+          {sampleStateLabel(state, t)}
         </Text>
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
@@ -191,18 +193,20 @@ function SampleProgressCard({ theme, compact, sample, flex }: {
         ) : null}
       </View>
       {state === "waiting" && !sample.first_byte_ms ? (
-        <Text style={{ color: colors.foregroundMuted, fontSize: small }}>等待响应…</Text>
+        <Text style={{ color: colors.foregroundMuted, fontSize: small }}>{t("fingerprint.run.awaitingResponse")}</Text>
       ) : null}
       {(state === "complete" || state === "truncated") ? (
         <Text style={{ color: colors.foregroundMuted, fontSize: small }}>
-          {`模型：${sample.response_model ?? "—"}`}
+          {t("fingerprint.run.modelLabel", { model: sample.response_model ?? "—" })}
         </Text>
       ) : null}
       {state === "truncated" ? (
-        <Text style={{ color: colors.statusWarning, fontSize: small }}>超出预期数字个数，已截断。</Text>
+        <Text style={{ color: colors.statusWarning, fontSize: small }}>{t("fingerprint.run.truncatedNotice")}</Text>
       ) : null}
       {state === "failed" ? (
-        <Text style={{ color: colors.statusDanger, fontSize: small }}>{`错误：${sample.error ?? "未知错误"}`}</Text>
+        <Text style={{ color: colors.statusDanger, fontSize: small }}>
+          {t("fingerprint.run.errorLabel", { error: sample.error ?? t("fingerprint.run.unknownError") })}
+        </Text>
       ) : null}
     </View>
   );
@@ -233,6 +237,7 @@ export function FingerprintRunPane({
   onGoSettings(): void;
   onRefreshBank(): void;
 }) {
+  const { t } = useTranslation(messages);
   const { colors, fontSize } = theme;
   const base = fontSize?.base ?? 14;
   const small = fontSize?.sm ?? 12;
@@ -249,7 +254,9 @@ export function FingerprintRunPane({
 
   const lowUnavailable = selection?.kind === "paseo" && selection.lowThinkingId === null;
   const lowBlocked = effort === "low" && lowUnavailable;
-  const timeoutPlaceholder = selection?.kind === "paseo" || selection?.kind === "profile" ? "默认 300 秒" : "默认 120 秒";
+  const timeoutPlaceholder = selection?.kind === "paseo" || selection?.kind === "profile"
+    ? t("fingerprint.run.timeoutDefault300")
+    : t("fingerprint.run.timeoutDefault120");
   const active = activeRun && (activeRun.state === "running" || activeRun.state === "queued") ? activeRun : null;
   const activeMatchesSelection = !!active && (!selection || selectionMatchesTarget(selection, active.target));
   const finishedCandidate = !active && lastFinished && lastFinished.state !== "completed" ? lastFinished : null;
@@ -263,7 +270,7 @@ export function FingerprintRunPane({
   const samples = progressRun?.samples ?? [];
   const finishedError =
     !active && lastFinished?.state === "failed" && (!selection || selectionMatchesTarget(selection, lastFinished.target))
-      ? lastFinished.error ?? "未知错误"
+      ? lastFinished.error ?? t("fingerprint.run.unknownError")
       : null;
   const displayError = startError ?? runError ?? finishedError;
 
@@ -273,18 +280,18 @@ export function FingerprintRunPane({
     let timeoutSec: number | undefined;
     if (trimmedTimeout) {
       if (!/^\d+$/.test(trimmedTimeout)) {
-        setStartError("超时必须为 10–1800 秒的整数");
+        setStartError(t("fingerprint.run.timeoutInvalid"));
         return;
       }
       const value = Number(trimmedTimeout);
       if (!Number.isInteger(value) || value < 10 || value > 1800) {
-        setStartError("超时必须为 10–1800 秒的整数");
+        setStartError(t("fingerprint.run.timeoutInvalid"));
         return;
       }
       timeoutSec = value;
     }
     if (effort.trim().length > 32) {
-      setStartError("思考强度最长 32 个字符");
+      setStartError(t("fingerprint.run.effortTooLong"));
       return;
     }
     setStartError(null);
@@ -304,10 +311,13 @@ export function FingerprintRunPane({
       {selection && !compact ? (
         <View style={{ gap: 2 }}>
           <Text style={{ color: colors.foreground, fontSize: base, fontWeight: "600" }}>
-            {`当前目标：${selectionTitle(selection)}`}
+            {t("fingerprint.run.currentTarget", { title: selectionTitle(selection, t) })}
           </Text>
           <Text style={caption}>
-            {`类型：${selectionKindLabel(selection)} · 声明：${selectionClaimedModel(selection) || "—"}`}
+            {t("fingerprint.run.typeClaimed", {
+              kind: selectionKindLabel(selection, t),
+              claimed: selectionClaimedModel(selection) || "—",
+            })}
           </Text>
         </View>
       ) : null}
@@ -318,7 +328,7 @@ export function FingerprintRunPane({
         }}>
           <Icon name="TriangleAlert" size={16} color={colors.statusWarning} />
           <Text style={{ flex: 1, minWidth: 0, color: colors.foreground, fontSize: small }}>
-            经 Paseo 编码代理运行，代理自带系统提示词和工具环境，可能改变输出分布，可信度低于直连 API。
+            {t("fingerprint.run.paseoCaveat")}
           </Text>
         </View>
       ) : null}
@@ -331,10 +341,12 @@ export function FingerprintRunPane({
           }}
         >
           <Text style={{ color: colors.statusDanger, fontSize: base }}>
-            {`参考库不可用：${bank?.error ?? "未知错误"}。请检查网络连接或在「设置」中配置离线目录。`}
+            {t("fingerprint.run.bankUnavailable", { error: bank?.error ?? t("fingerprint.run.unknownError") })}
           </Text>
           {bankRefreshError ? (
-            <Text style={{ color: colors.statusDanger, fontSize: small }}>{`刷新参考库失败：${bankRefreshError}`}</Text>
+            <Text style={{ color: colors.statusDanger, fontSize: small }}>
+              {t("fingerprint.run.bankRefreshFailed", { error: bankRefreshError })}
+            </Text>
           ) : null}
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             <Button
@@ -343,7 +355,7 @@ export function FingerprintRunPane({
               onPress={onGoSettings}
               style={{ minHeight, paddingHorizontal: 12, justifyContent: "center", borderRadius: 8, backgroundColor: colors.surface2 }}
             >
-              <Text style={body}>前往设置</Text>
+              <Text style={body}>{t("fingerprint.run.goSettings")}</Text>
             </Button>
             <Button
               theme={theme}
@@ -351,7 +363,7 @@ export function FingerprintRunPane({
               onPress={onRefreshBank}
               style={{ minHeight, paddingHorizontal: 12, justifyContent: "center", borderRadius: 8, backgroundColor: colors.accent }}
             >
-              <Text style={[body, { color: colors.accentForeground }]}>立即刷新</Text>
+              <Text style={[body, { color: colors.accentForeground }]}>{t("fingerprint.run.refreshNow")}</Text>
             </Button>
           </View>
         </View>
@@ -366,16 +378,21 @@ export function FingerprintRunPane({
           }}
         >
           <Text style={{ color: colors.foreground, fontSize: base, fontWeight: "600" }}>
-            {`${active.state === "queued" ? "排队中目标" : "运行中目标"}：${active.target.label}`}
+            {t("fingerprint.run.activeTarget", {
+              state: active.state === "queued"
+                ? t("fingerprint.run.activeQueuedTarget")
+                : t("fingerprint.run.activeRunningTarget"),
+              label: active.target.label,
+            })}
           </Text>
           {!activeMatchesSelection ? (
-            <Text style={caption}>当前选择的是其他目标；该运行的结果只会在其对应目标下显示。</Text>
+            <Text style={caption}>{t("fingerprint.run.otherTargetNotice")}</Text>
           ) : null}
           <Button
             theme={theme}
             testID="fingerprint-cancel"
             accessibilityRole="button"
-            accessibilityLabel={`取消当前运行：${active.target.label}`}
+            accessibilityLabel={t("fingerprint.run.cancelRunAria", { label: active.target.label })}
             onPress={() => onCancel(active.runId)}
             style={{
               flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6,
@@ -386,7 +403,7 @@ export function FingerprintRunPane({
           >
             <Icon name="Square" size={14} color={colors.statusDanger} />
             <Text style={{ color: colors.statusDanger, fontSize: base, fontWeight: "600", flexShrink: 1 }}>
-              {`取消当前运行：${active.target.label}`}
+              {t("fingerprint.run.cancelRun", { label: active.target.label })}
             </Text>
           </Button>
         </View>
@@ -394,9 +411,7 @@ export function FingerprintRunPane({
       {!selection ? (
         <View style={{ alignItems: "center", justifyContent: "center", minHeight: compact ? 260 : 520, paddingVertical: 24, paddingHorizontal: 12 }}>
           <Text style={{ color: colors.foregroundMuted, fontSize: base, textAlign: "center", maxWidth: 480 }}>
-            {compact
-              ? "点击上方「更换目标」选择检测对象，开始指纹检测。"
-              : "从左侧选择检测目标，或展开「一次性外部 API」开始检测。"}
+            {compact ? t("fingerprint.run.emptyCompact") : t("fingerprint.run.emptyWide")}
           </Text>
         </View>
       ) : (
@@ -405,57 +420,60 @@ export function FingerprintRunPane({
           padding: 12, gap: 12,
         }}>
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-            <Text style={caption}>轮次</Text>
+            <Text style={caption}>{t("fingerprint.run.rounds")}</Text>
             <SegmentGroup
               theme={theme}
               compact={compact}
               value={String(count)}
               onChange={value => setCount(value === "1" ? 1 : 3)}
-              options={[{ value: "3", label: "标准 3 轮" }, { value: "1", label: "快速 1 轮" }]}
+              options={[
+                { value: "3", label: t("fingerprint.run.standard3") },
+                { value: "1", label: t("fingerprint.run.quick1") },
+              ]}
             />
           </View>
           <View style={{ gap: 4 }}>
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-              <Text style={caption}>思考</Text>
+              <Text style={caption}>{t("fingerprint.run.thinking")}</Text>
               <SegmentGroup
                 theme={theme}
                 compact={compact}
                 value={effort === "low" ? "low" : "default"}
                 onChange={value => setEffort(value === "low" ? "low" : "")}
                 options={[
-                  { value: "default", label: "默认" },
-                  { value: "low", label: "低", disabled: lowUnavailable },
+                  { value: "default", label: t("fingerprint.run.default") },
+                  { value: "low", label: t("fingerprint.run.low"), disabled: lowUnavailable },
                 ]}
               />
             </View>
             {lowBlocked ? (
-              <Text style={{ color: colors.statusWarning, fontSize: small }}>当前模型未提供低思考选项</Text>
+              <Text style={{ color: colors.statusWarning, fontSize: small }}>{t("fingerprint.run.lowUnavailable")}</Text>
             ) : null}
           </View>
           <Button
             theme={theme}
             testID="fingerprint-advanced-toggle"
             accessibilityRole="button"
-            accessibilityLabel="高级选项"
+            accessibilityLabel={t("fingerprint.run.advanced")}
             accessibilityState={{ expanded: advanced }}
             aria-expanded={advanced}
             onPress={() => setAdvanced(value => !value)}
             style={{ flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 4, minHeight, paddingHorizontal: 4 }}
           >
             <Icon name={advanced ? "ChevronDown" : "ChevronRight"} size={16} color={colors.foregroundMuted} />
-            <Text style={{ color: colors.foregroundMuted, fontSize: base }}>高级选项</Text>
+            <Text style={{ color: colors.foregroundMuted, fontSize: base }}>{t("fingerprint.run.advanced")}</Text>
           </Button>
           {advanced ? (
             <View style={{ gap: 12 }}>
               <View style={{ gap: 4 }}>
-                <Text style={{ color: colors.foreground, fontSize: small, fontWeight: "600" }}>思考强度</Text>
+                <Text style={{ color: colors.foreground, fontSize: small, fontWeight: "600" }}>{t("fingerprint.run.thinkingEffort")}</Text>
                 {selection.kind === "paseo" ? (
                   selection.thinkingOptions.length > 0 ? (
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
                       <OptionButton
                         theme={theme}
                         active={effort === ""}
-                        label="默认"
+                        label={t("fingerprint.run.default")}
                         onPress={() => setEffort("")}
                         minHeight={compact ? 36 : 28}
                       />
@@ -464,7 +482,7 @@ export function FingerprintRunPane({
                           key={option.id}
                           theme={theme}
                           active={effort === option.id}
-                          label={`${option.label}（${option.id}）`}
+                          label={t("fingerprint.run.effortOption", { label: option.label, id: option.id })}
                           onPress={() => setEffort(option.id)}
                           minHeight={compact ? 36 : 28}
                           testID={`fingerprint-effort-${option.id}`}
@@ -472,18 +490,18 @@ export function FingerprintRunPane({
                       ))}
                     </View>
                   ) : (
-                    <Text style={caption}>当前模型没有可选的思考强度。</Text>
+                    <Text style={caption}>{t("fingerprint.run.noThinkingOptions")}</Text>
                   )
                 ) : (
                   <TextField
                     theme={theme}
                     compact={compact}
                     testID="fingerprint-effort-input"
-                    accessibilityLabel="思考强度"
+                    accessibilityLabel={t("fingerprint.run.thinkingEffort")}
                     value={effort}
                     onChangeText={setEffort}
                     maxLength={32}
-                    placeholder="默认（留空）"
+                    placeholder={t("fingerprint.run.effortPlaceholder")}
                     autoCapitalize="none"
                     autoCorrect={false}
                   />
@@ -491,7 +509,7 @@ export function FingerprintRunPane({
               </View>
               {selection.kind === "external" ? (
                 <View style={{ gap: 4 }}>
-                  <Text style={{ color: colors.foreground, fontSize: small, fontWeight: "600" }}>接口协议</Text>
+                  <Text style={{ color: colors.foreground, fontSize: small, fontWeight: "600" }}>{t("fingerprint.run.apiProtocol")}</Text>
                   <ApiChoiceRow
                     theme={theme}
                     compact={compact}
@@ -502,12 +520,12 @@ export function FingerprintRunPane({
                 </View>
               ) : null}
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                <Text style={body}>流式输出</Text>
+                <Text style={body}>{t("fingerprint.run.streaming")}</Text>
                 <Button
                   theme={theme}
                   testID="fingerprint-stream-toggle"
                   accessibilityRole="switch"
-                  accessibilityLabel="流式输出"
+                  accessibilityLabel={t("fingerprint.run.streaming")}
                   accessibilityState={{ checked: stream }}
                   onPress={() => setStream(value => !value)}
                   style={{ minWidth: 48, minHeight, justifyContent: "center", alignItems: "center" }}
@@ -525,12 +543,12 @@ export function FingerprintRunPane({
                 </Button>
               </View>
               <View style={{ gap: 4 }}>
-                <Text style={{ color: colors.foreground, fontSize: small, fontWeight: "600" }}>超时（秒）</Text>
+                <Text style={{ color: colors.foreground, fontSize: small, fontWeight: "600" }}>{t("fingerprint.run.timeoutSeconds")}</Text>
                 <TextField
                   theme={theme}
                   compact={compact}
                   testID="fingerprint-timeout-input"
-                  accessibilityLabel="超时（秒）"
+                  accessibilityLabel={t("fingerprint.run.timeoutSeconds")}
                   value={timeoutText}
                   onChangeText={setTimeoutText}
                   style={{ width: compact ? "100%" : 140 }}
@@ -541,17 +559,17 @@ export function FingerprintRunPane({
               </View>
               {selection.kind === "paseo" || selection.kind === "profile" ? (
                 <View style={{ gap: 4 }}>
-                  <Text style={{ color: colors.foreground, fontSize: small, fontWeight: "600" }}>声明模型（选填）</Text>
+                  <Text style={{ color: colors.foreground, fontSize: small, fontWeight: "600" }}>{t("fingerprint.run.claimedOptional")}</Text>
                   <TextField
                     theme={theme}
                     compact={compact}
                     testID="fingerprint-claimed-input"
-                    accessibilityLabel="声明模型"
+                    accessibilityLabel={t("fingerprint.run.claimedAria")}
                     value={claimedText}
                     onChangeText={setClaimedText}
                     style={{ width: compact ? "100%" : 280 }}
                     maxLength={512}
-                    placeholder="留空使用目标模型"
+                    placeholder={t("fingerprint.run.claimedPlaceholder")}
                     autoCapitalize="none"
                     autoCorrect={false}
                   />
@@ -560,14 +578,14 @@ export function FingerprintRunPane({
             </View>
           ) : null}
           {queuedCount > 0 ? (
-            <Text style={caption}>{`队列中还有 ${queuedCount} 个检测任务`}</Text>
+            <Text style={caption}>{t("fingerprint.run.queuedMore", { count: queuedCount })}</Text>
           ) : null}
           {active ? null : (
             <Button
               theme={theme}
               testID="fingerprint-run"
               accessibilityRole="button"
-              accessibilityLabel="开始检测"
+              accessibilityLabel={t("fingerprint.run.startAria")}
               disabled={starting || lowBlocked}
               onPress={submit}
               style={{
@@ -579,7 +597,7 @@ export function FingerprintRunPane({
             >
               <Icon name="Play" size={14} color={colors.accentForeground} />
               <Text style={{ color: colors.accentForeground, fontSize: base, fontWeight: "600" }}>
-                {starting ? "正在启动…" : "开始检测"}
+                {starting ? t("fingerprint.run.starting") : t("fingerprint.run.start")}
               </Text>
             </Button>
           )}
@@ -593,12 +611,12 @@ export function FingerprintRunPane({
             backgroundColor: colors.surface1,
           }}
         >
-          <Text style={{ color: colors.statusDanger, fontSize: base }}>{`检测失败：${displayError}`}</Text>
+          <Text style={{ color: colors.statusDanger, fontSize: base }}>{t("fingerprint.run.failed", { error: displayError })}</Text>
         </View>
       ) : null}
       {samples.length > 0 ? (
         <View style={{ gap: 8 }}>
-          <Text style={{ color: colors.foreground, fontSize: base, fontWeight: "600" }}>实时进度</Text>
+          <Text style={{ color: colors.foreground, fontSize: base, fontWeight: "600" }}>{t("fingerprint.run.liveProgress")}</Text>
           <View style={{
             flexDirection: compact ? "column" : samples.length > 1 ? "row" : "column",
             gap: 8,
@@ -611,6 +629,7 @@ export function FingerprintRunPane({
                 compact={compact}
                 sample={sample}
                 flex={samples.length > 1}
+                t={t}
               />
             ))}
           </View>
@@ -619,7 +638,7 @@ export function FingerprintRunPane({
       {recordLoading ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12 }}>
           <ActivityIndicator size="small" color={colors.accent} />
-          <Text style={caption}>正在读取检测结果…</Text>
+          <Text style={caption}>{t("fingerprint.run.loadingResult")}</Text>
         </View>
       ) : null}
       {recordError ? (
@@ -631,14 +650,14 @@ export function FingerprintRunPane({
           }}
         >
           <Text style={{ color: colors.statusDanger, fontSize: base }}>
-            {`无法读取检测结果：${errorMessage(recordError)}`}
+            {t("fingerprint.run.loadResultFailed", { error: errorMessage(recordError) })}
           </Text>
           <Button
             theme={theme}
             onPress={onRetryRecord}
             style={{ alignSelf: "flex-start", minHeight, paddingHorizontal: 12, justifyContent: "center", borderRadius: 8, backgroundColor: colors.surface2 }}
           >
-            <Text style={body}>重试</Text>
+            <Text style={body}>{t("common.retry")}</Text>
           </Button>
         </View>
       ) : null}

@@ -2,7 +2,7 @@ import { Component, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import {
   type PluginClientContext, type PluginScreenProps, type PluginSidebarItemProps,
-  useAgent, useAgents, useWorkspace, useWorkspaces,
+  useAgent, useAgents, useTranslation, useWorkspace, useWorkspaces,
 } from "@getpaseo/plugin/client";
 import { DashboardScreen } from "./client/dashboard-screen";
 import { ComposerProfileControl } from "./client/composer-profile-control";
@@ -14,6 +14,7 @@ import { FingerprintSidebar } from "./client/fingerprint-sidebar";
 import { SidebarItem, AttentionCount } from "./client/sidebar-item";
 import { SidebarView } from "./client/sidebar-view";
 import { DisclosureSettingsScreen } from "./client/settings-screen";
+import { commandKeywords, messages } from "./client/translations";
 
 class ClientState extends Component<{ children: ReactNode; unavailable: ReactNode }> {
   state = { missing: !useAgent || !useAgents || !useWorkspace || !useWorkspaces };
@@ -31,10 +32,11 @@ class ClientState extends Component<{ children: ReactNode; unavailable: ReactNod
 function withClientState(Screen: typeof DashboardScreen) {
   return function ScreenWithState(props: PluginScreenProps) {
     const { colors, fontSize } = props.theme;
+    const { t } = useTranslation(messages);
     const unavailable = (
       <View style={{ flex: 1, padding: 24, backgroundColor: colors.surface0 }}>
         <Text style={{ color: colors.foreground, fontSize: fontSize?.base ?? 14 }}>
-          当前 Paseo 版本不提供实时数据，请升级到 0.21.3 或更高版本。
+          {t("index.unavailable")}
         </Text>
       </View>
     );
@@ -52,30 +54,35 @@ function Sidebar(props: PluginSidebarItemProps) {
 
 export default function contribute(client: PluginClientContext) {
   const removers = [
-    client.addScreen({ id: "dashboard", title: "团队看板", Component: withClientState(DashboardScreen) }),
-    client.addScreen({ id: "detail", title: "智能体详情", Component: withClientState(DetailScreen) }),
-    client.addScreen({ id: "fingerprint", title: "模型指纹", Component: withClientState(FingerprintScreen) }),
-    client.addSidebarHeaderItem({ id: "dashboard", title: "团队看板", Component: Sidebar }),
-    client.addSidebarHeaderItem({ id: "fingerprint", title: "模型指纹", Component: FingerprintSidebar }),
-    client.addSidebarView({ id: "team", title: "Paseo Plus", description: "按主机和项目查看会话树", Component: SidebarView }),
+    client.addScreen({ id: "dashboard", title: messages.message("index.screen.dashboard"), Component: withClientState(DashboardScreen) }),
+    client.addScreen({ id: "detail", title: messages.message("index.screen.detail"), Component: withClientState(DetailScreen) }),
+    client.addScreen({ id: "fingerprint", title: messages.message("index.screen.fingerprint"), Component: withClientState(FingerprintScreen) }),
+    client.addSidebarHeaderItem({ id: "dashboard", title: messages.message("index.sidebar.dashboard"), Component: Sidebar }),
+    client.addSidebarHeaderItem({ id: "fingerprint", title: messages.message("index.sidebar.fingerprint"), Component: FingerprintSidebar }),
+    client.addSidebarView({
+      id: "team",
+      title: messages.message("index.sidebarView.title"),
+      description: messages.message("index.sidebarView.description"),
+      Component: SidebarView,
+    }),
     client.addComposerItem({ id: "profile", Component: ComposerProfileControl }),
-    client.addComposerPillItem({ id: "session-stats", title: "当前会话用量", Component: ComposerStats }),
-    client.addComposerPillItem({ id: "active-profile", title: "配置文件", Component: ComposerProfilePill }),
-    client.addSettingsScreen({ id: "disclosure", title: "Paseo Plus", icon: "ListTree", Component: DisclosureSettingsScreen }),
+    client.addComposerPillItem({ id: "session-stats", title: messages.message("index.composer.sessionStats"), Component: ComposerStats }),
+    client.addComposerPillItem({ id: "active-profile", title: messages.message("index.composer.activeProfile"), Component: ComposerProfilePill }),
+    client.addSettingsScreen({ id: "disclosure", title: messages.message("index.settings.title"), icon: "ListTree", Component: DisclosureSettingsScreen }),
     client.addCommandCenterItem({
       id: "open-settings",
-      title: "Paseo Plus：打开设置",
+      title: messages.message("index.command.openSettings"),
       icon: "ListTree",
       context: "global",
-      keywords: ["paseo-plus", "auto-profile", "自动配置", "配置文件", "折叠", "worktree", ".worktree", "设置", "profile", "settings"],
+      keywords: commandKeywords.openSettings,
       onSelect: ({ openSettings }) => openSettings("disclosure"),
     }),
     client.addCommandCenterItem({
       id: "open-fingerprint",
-      title: "Paseo Plus：模型指纹检测",
+      title: messages.message("index.command.openFingerprint"),
       icon: "Fingerprint",
       context: "global",
-      keywords: ["fingerprint", "指纹", "模型检测", "lmfpd", "dubias", "降级", "替换"],
+      keywords: commandKeywords.openFingerprint,
       onSelect: ({ openScreen }) => openScreen({ screenId: "fingerprint" }),
     }),
   ];

@@ -1,6 +1,7 @@
 import type { PluginAgentSnapshot, PluginTheme, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import type {
   BankStatus,
+  ChallengeLanguage,
   DetectionRecord,
   PaseoModelTarget,
   PresetView,
@@ -13,9 +14,13 @@ import type {
 import type { LaunchRecord } from "../shared/match";
 import type { UsageResult, UsageStats } from "../shared/usage";
 
-export const host = { id: "preview", label: "演示主机" };
 const params = new URLSearchParams(location.search);
 export const scenario = params.get("case");
+export const previewEnglish = params.get("lang")?.toLowerCase().startsWith("en") ?? false;
+export function fixtureText(zh: string, en: string): string {
+  return previewEnglish ? en : zh;
+}
+export const host = { id: "preview", label: fixtureText("演示主机", "Demo Host") };
 
 /**
  * The preview host's saved settings document. Settings scenarios start without one so the schema
@@ -38,27 +43,32 @@ export const theme: PluginTheme = {
   fontSize: { sm: 12, base: 14, lg: 16, xl: 20, "2xl": 24, "3xl": 28, "4xl": 32, content: 15, code: 13 },
 };
 
-const prompt = [
+const prompt = fixtureText([
   "你是海图项目的界面设计师。", "先阅读设计稿和验收场景。", "核对列表与详情的层级。",
   "布局使用四像素间距。", "图标附带文字说明。", "短屏优先显示主要信息。",
   "保留键盘焦点和阅读顺序。", "验证浅色与深色对比度。", "检查空列表和错误提示。",
   "记录各尺寸下的布局结果。", "交付时附上验证截图。",
-].join("\n");
+].join("\n"), [
+  "You are the UI designer for the Atlas Studio project.", "Read the design spec and acceptance scenarios first.", "Verify the hierarchy between lists and details.",
+  "Use four-pixel spacing for layouts.", "Pair every icon with a text label.", "Show primary information first on short screens.",
+  "Preserve keyboard focus and reading order.", "Verify contrast in light and dark themes.", "Check empty lists and error messages.",
+  "Record layout results at each size.", "Attach verification screenshots on delivery.",
+].join("\n"));
 export const profiles = [
-  { id: "design", name: "界面设计", provider: "codex", model: "gpt-5", modeId: "default",
-    thinkingOptionId: "high", options: { reasoningEffort: "high" }, notes: "海图项目 · 界面与交互", systemPrompt: prompt },
-  { id: "review", name: "质量审查", provider: "claude", model: "sonnet", modeId: "plan", systemPrompt: "核对验收清单。" },
-  { id: "docs", name: "文档编辑", provider: "codex", model: "gpt-5-mini", modeId: "default" },
+  { id: "design", name: fixtureText("界面设计", "UI Designer"), provider: "codex", model: "gpt-5", modeId: "default",
+    thinkingOptionId: "high", options: { reasoningEffort: "high" }, notes: fixtureText("海图项目 · 界面与交互", "Atlas Studio · UI & interaction"), systemPrompt: prompt },
+  { id: "review", name: fixtureText("质量审查", "Quality Review"), provider: "claude", model: "sonnet", modeId: "plan", systemPrompt: fixtureText("核对验收清单。", "Verify the acceptance checklist.") },
+  { id: "docs", name: fixtureText("文档编辑", "Doc Editor"), provider: "codex", model: "gpt-5-mini", modeId: "default" },
 ];
 
 const showRoles = scenario === "roles" || scenario === "roles-error" || scenario === "roles-late";
 const architect = {
   id: "architect", name: "Architect", provider: "codex", model: "gpt-5-mini",
-  modeId: "default", thinkingOptionId: "high", systemPrompt: "划分海图模块边界。",
+  modeId: "default", thinkingOptionId: "high", systemPrompt: fixtureText("划分海图模块边界。", "Define module boundaries for the atlas app."),
 };
 const fable = { ...architect, id: "fable", name: "Architect (Fable)", model: "gpt-5" };
 if (showRoles) {
-  profiles.push(architect, fable, { ...profiles[1], id: "test", name: "测试执行" });
+  profiles.push(architect, fable, { ...profiles[1], id: "test", name: fixtureText("测试执行", "Test Runner") });
 }
 
 function ref<K extends string>(kind: K, id: string) {
@@ -69,17 +79,17 @@ function workspace(id: string, name: string, branch: string, projectId: string,
   indicator: PluginWorkspaceSnapshot["indicator"], parent?: string): PluginWorkspaceSnapshot {
   return {
     id, ref: ref("workspace", id), name, branch, hostId: host.id, projectId, project: ref("project", projectId),
-    projectDisplayName: projectId === "atlas" ? "海图工作室" : "航线手册", projectKind: "git",
+    projectDisplayName: fixtureText(projectId === "atlas" ? "海图工作室" : "航线手册", projectId === "atlas" ? "Atlas Studio" : "Route Manual"), projectKind: "git",
     projectRootPath: `/demo/${projectId}`, directory: `/demo/${id}`, kind: parent ? "worktree" : "local_checkout",
     parentWorkspace: parent ? ref("workspace", parent) : null, parentAgent: null, status: indicator, indicator,
     background: false, labels: [], metadata: {}, indicatorLabel: null, pinnedAt: null, createdAt: ago(900),
     lastPromptAt: null, title: null, statusEnteredAt: null, archivingAt: null, diffStat: null,
   };
 }
-const main = workspace("main", "主工作区", "main", "atlas", "running");
-const map = workspace("map", "地图面板", "feat/map", "atlas", "attention", main.id);
-const guide = workspace("guide", "指南", "docs", "guide", "done", scenario?.startsWith("stats") ? main.id : undefined);
-const archive = workspace("archive", "存档", "archive", "archive", "done");
+const main = workspace("main", fixtureText("主工作区", "Main Workspace"), "main", "atlas", "running");
+const map = workspace("map", fixtureText("地图面板", "Map Panel"), "feat/map", "atlas", "attention", main.id);
+const guide = workspace("guide", fixtureText("指南", "Guide"), "docs", "guide", "done", scenario?.startsWith("stats") ? main.id : undefined);
+const archive = workspace("archive", fixtureText("存档", "Archive"), "archive", "archive", "done");
 export const workspaces = scenario === "host-empty" ? [] : [main, map, guide];
 if (scenario === "stats-boundaries") workspaces.push(archive);
 
@@ -100,7 +110,7 @@ function agent(id: string, title: string, ws: PluginWorkspaceSnapshot, status: P
 
 export const launches = new Map<string, LaunchRecord>();
 function roleAgents() {
-  const parent = agent("10000000-0000-4000-8000-000000000001", "布局设计", main, "running", 2, profiles[0]);
+  const parent = agent("10000000-0000-4000-8000-000000000001", fixtureText("布局设计", "Layout Design"), main, "running", 2, profiles[0]);
   function child(id: string, title: string, minutes: number, model: string, systemPrompt?: string) {
     const item = agent(id, title, main, "idle", minutes, undefined, null, parent.id);
     launches.set(id, {
@@ -109,33 +119,33 @@ function roleAgents() {
     });
     return { ...item, model };
   }
-  const exact = child("10000000-0000-4000-8000-000000000002", "模块设计", 3, fable.model, fable.systemPrompt);
+  const exact = child("10000000-0000-4000-8000-000000000002", fixtureText("模块设计", "Module Design"), 3, fable.model, fable.systemPrompt);
   if (scenario === "roles-late") exact.status = "initializing";
   return [
     parent,
     exact,
-    child("10000000-0000-4000-8000-000000000003", "接口规划", 4, "gpt-5.1", architect.systemPrompt),
-    child("10000000-0000-4000-8000-000000000004", "验收核对", 5, "gpt-5", profiles[1].systemPrompt),
-    child("10000000-0000-4000-8000-000000000005", "导出预览", 6, "gpt-5"),
+    child("10000000-0000-4000-8000-000000000003", fixtureText("接口规划", "API Planning"), 4, "gpt-5.1", architect.systemPrompt),
+    child("10000000-0000-4000-8000-000000000004", fixtureText("验收核对", "Acceptance Check"), 5, "gpt-5", profiles[1].systemPrompt),
+    child("10000000-0000-4000-8000-000000000005", fixtureText("导出预览", "Export Preview"), 6, "gpt-5"),
   ];
 }
 
-export const otherHost = { id: "second", label: "第二主机" };
+export const otherHost = { id: "second", label: fixtureText("第二主机", "Secondary Host") };
 export const hosts = scenario === "hosts"
   ? [
       { serverId: host.id, label: host.label, status: "online" as const },
       { serverId: otherHost.id, label: otherHost.label, status: "online" as const },
     ]
   : [{ serverId: host.id, label: host.label, status: "online" as const }];
-const layout = { ...agent("20000000-0000-4000-8000-000000000001", "布局设计", main, "running", 2),
+const layout = { ...agent("20000000-0000-4000-8000-000000000001", fixtureText("布局设计", "Layout Design"), main, "running", 2),
   provider: "antigravity", model: "gemini-3-pro" };
-const audit = agent("20000000-0000-4000-8000-000000000002", "图例审查", map, "idle", 4, profiles[1], null, layout.id);
-const colors = { ...agent("20000000-0000-4000-8000-000000000003", "配色校验", map, "idle", 7, undefined, null, audit.id),
+const audit = agent("20000000-0000-4000-8000-000000000002", fixtureText("图例审查", "Legend Audit"), map, "idle", 4, profiles[1], null, layout.id);
+const colors = { ...agent("20000000-0000-4000-8000-000000000003", fixtureText("配色校验", "Color Check"), map, "idle", 7, undefined, null, audit.id),
   provider: "pi" };
-const docs = agent("20000000-0000-4000-8000-000000000004", "使用说明", guide, "idle", 8, profiles[2], null, layout.id);
+const docs = agent("20000000-0000-4000-8000-000000000004", fixtureText("使用说明", "Release Guide"), guide, "idle", 8, profiles[2], null, layout.id);
 export const sessions = [layout, audit, colors, docs];
 if (scenario === "stats-deep") {
-  const nested = workspace("legend", "图例", "feat/legend", "atlas", "running", map.id);
+  const nested = workspace("legend", fixtureText("图例", "Legend"), "feat/legend", "atlas", "running", map.id);
   workspaces.push(nested);
   sessions[0] = { ...layout, workspace: nested.ref, workspaceId: nested.id, cwd: nested.directory };
 }
@@ -154,12 +164,12 @@ const readings = new Map<string, UsageStats>([
     ttftMs: 850, ttftScope: "turn", toolMs: 24000, toolEstimated: true }],
 ]);
 
-const mirror = agent("20000000-0000-4000-8000-000000000005", "说明副本", guide, "idle", 9, profiles[2]);
+const mirror = agent("20000000-0000-4000-8000-000000000005", fixtureText("说明副本", "Guide Copy"), guide, "idle", 9, profiles[2]);
 if (scenario === "stats-boundaries") {
-  const archived = agent("20000000-0000-4000-8000-000000000006", "归档校对", archive, "idle", 10);
-  const missing = workspace("missing", "离线", "main", "missing", "done");
-  const offline = agent("20000000-0000-4000-8000-000000000007", "离线检查", missing, "idle", 11, profiles[2], null, layout.id);
-  const helper = agent("20000000-0000-4000-8000-000000000008", "后台索引", main, "running", 1, profiles[2]);
+  const archived = agent("20000000-0000-4000-8000-000000000006", fixtureText("归档校对", "Archive Review"), archive, "idle", 10);
+  const missing = workspace("missing", fixtureText("离线", "Offline"), "main", "missing", "done");
+  const offline = agent("20000000-0000-4000-8000-000000000007", fixtureText("离线检查", "Offline Check"), missing, "idle", 11, profiles[2], null, layout.id);
+  const helper = agent("20000000-0000-4000-8000-000000000008", fixtureText("后台索引", "Background Index"), main, "running", 1, profiles[2]);
   sessions.push(mirror, archived, offline, { ...helper, background: true });
   readings.set(archived.id, readings.get(colors.id)!);
   readings.set(offline.id, readings.get(docs.id)!);
@@ -179,48 +189,48 @@ export function usageResult(hostId: string, agentId: string, refreshed: boolean)
 }
 
 export const agents = scenario?.startsWith("stats") ? sessions : showRoles ? roleAgents() : scenario === "host-empty" ? [] : [
-  agent("layout", "布局设计", main, "running", 2, profiles[0]),
-  agent("audit", "图例审查", map, "idle", 4, profiles[1], "permission", "layout"),
+  agent("layout", fixtureText("布局设计", "Layout Design"), main, "running", 2, profiles[0]),
+  agent("audit", fixtureText("图例审查", "Legend Audit"), map, "idle", 4, profiles[1], "permission", "layout"),
   scenario === "settings"
-    ? agent("colors", "配色校验", map, "idle", 7, undefined, null, "audit")
-    : agent("colors", "配色校验", main, "idle", 7),
-  agent("tiles", "瓦片加载", map, "running", 3, profiles[0]),
-  agent("labels", "标注检查", map, "idle", 11, profiles[1], "finished"),
-  agent("export", "导出预览", main, "error", 14),
-  agent("docs", "使用说明", guide, "idle", 28, profiles[2]),
-  agent("archive", "归档校对", guide, "closed", 86, profiles[2]),
-  agent("helper", "后台索引", main, "running", 1),
+    ? agent("colors", fixtureText("配色校验", "Color Check"), map, "idle", 7, undefined, null, "audit")
+    : agent("colors", fixtureText("配色校验", "Color Check"), main, "idle", 7),
+  agent("tiles", fixtureText("瓦片加载", "Tile Loading"), map, "running", 3, profiles[0]),
+  agent("labels", fixtureText("标注检查", "Label Check"), map, "idle", 11, profiles[1], "finished"),
+  agent("export", fixtureText("导出预览", "Export Preview"), main, "error", 14),
+  agent("docs", fixtureText("使用说明", "Release Guide"), guide, "idle", 28, profiles[2]),
+  agent("archive", fixtureText("归档校对", "Archive Review"), guide, "closed", 86, profiles[2]),
+  agent("helper", fixtureText("后台索引", "Background Index"), main, "running", 1),
 ];
 
 if (scenario === "activity") {
   agents.splice(0, agents.length,
-    agent("quiet", "素材整理", main, "idle", 18),
-    agent("layout", "布局设计", main, "idle", 4, profiles[0]),
-    agent("audit", "图例审查", map, "running", 1, profiles[1], null, "layout"),
-    agent("map-owner", "地图校对", main, "idle", 9),
-    agent("tiles", "瓦片加载", map, "running", 3, profiles[0], null, "map-owner"),
-    agent("draft", "草稿同步", main, "idle", 5),
-    agent("access", "目录授权", main, "idle", 6),
-    agent("labels", "标注检查", main, "idle", 11, profiles[1], "finished"),
-    agent("export", "导出预览", main, "error", 14),
-    agent("archive", "归档校对", main, "closed", 86, profiles[2]),
+    agent("quiet", fixtureText("素材整理", "Asset Cleanup"), main, "idle", 18),
+    agent("layout", fixtureText("布局设计", "Layout Design"), main, "idle", 4, profiles[0]),
+    agent("audit", fixtureText("图例审查", "Legend Audit"), map, "running", 1, profiles[1], null, "layout"),
+    agent("map-owner", fixtureText("地图校对", "Map Review"), main, "idle", 9),
+    agent("tiles", fixtureText("瓦片加载", "Tile Loading"), map, "running", 3, profiles[0], null, "map-owner"),
+    agent("draft", fixtureText("草稿同步", "Draft Sync"), main, "idle", 5),
+    agent("access", fixtureText("目录授权", "Directory Access"), main, "idle", 6),
+    agent("labels", fixtureText("标注检查", "Label Check"), main, "idle", 11, profiles[1], "finished"),
+    agent("export", fixtureText("导出预览", "Export Preview"), main, "error", 14),
+    agent("archive", fixtureText("归档校对", "Archive Review"), main, "closed", 86, profiles[2]),
   );
 }
 
 if (scenario === "hosts") {
-  const sub = { ...workspace("sub", "子代理草稿", "feat/sub", "guide", "running", main.id), parentAgent: ref("agent", "layout") };
-  const empty = { ...workspace("empty", "子代理空目录", "feat/empty", "atlas", "done", main.id), parentAgent: ref("agent", "layout") };
-  const background = { ...workspace("bg", "后台工作区", "chore/bg", "atlas", "done"), background: true };
-  const mixed = workspace("mixed", "混合目录", "feat/mixed", "atlas", "running", main.id);
-  const idle = workspace("idle", "空闲工作区", "chore/idle", "atlas", "done");
+  const sub = { ...workspace("sub", fixtureText("子代理草稿", "Subagent Draft"), "feat/sub", "guide", "running", main.id), parentAgent: ref("agent", "layout") };
+  const empty = { ...workspace("empty", fixtureText("子代理空目录", "Subagent Empty"), "feat/empty", "atlas", "done", main.id), parentAgent: ref("agent", "layout") };
+  const background = { ...workspace("bg", fixtureText("后台工作区", "Background Workspace"), "chore/bg", "atlas", "done"), background: true };
+  const mixed = workspace("mixed", fixtureText("混合目录", "Mixed Folder"), "feat/mixed", "atlas", "running", main.id);
+  const idle = workspace("idle", fixtureText("空闲工作区", "Idle Workspace"), "chore/idle", "atlas", "done");
   // An archived worktree that kept only its parent workspace: no session, so only the folder rule can hide it.
   const studio = { ...workspace("studio", "Studio core", "feat/studio", "core", "done", main.id),
     projectDisplayName: "core", title: "Studio core" };
   workspaces.push(sub, empty, background, mixed, idle, studio);
   agents.push(
-    agent("30000000-0000-4000-8000-000000000001", "子代理草稿", sub, "idle", 3, undefined, null, "layout"),
-    agent("30000000-0000-4000-8000-000000000002", "混合根会话", mixed, "idle", 5),
-    agent("30000000-0000-4000-8000-000000000003", "混合子会话", mixed, "running", 2, undefined, null, "layout"),
+    agent("30000000-0000-4000-8000-000000000001", fixtureText("子代理草稿", "Subagent Draft"), sub, "idle", 3, undefined, null, "layout"),
+    agent("30000000-0000-4000-8000-000000000002", fixtureText("混合根会话", "Mixed Root Session"), mixed, "idle", 5),
+    agent("30000000-0000-4000-8000-000000000003", fixtureText("混合子会话", "Mixed Subsession"), mixed, "running", 2, undefined, null, "layout"),
   );
 
   const otherRef = <K extends string>(kind: K, id: string) =>
@@ -228,14 +238,14 @@ if (scenario === "hosts") {
   const otherWorkspace = (id: string, name: string, branch: string, projectId: string,
     indicator: PluginWorkspaceSnapshot["indicator"], parent?: string): PluginWorkspaceSnapshot => ({
     id, ref: otherRef("workspace", id), name, branch, hostId: otherHost.id, projectId, project: otherRef("project", projectId),
-    projectDisplayName: "第二主机项目", projectKind: "git", projectRootPath: `/second/${projectId}`,
+    projectDisplayName: fixtureText("第二主机项目", "Secondary Host Project"), projectKind: "git", projectRootPath: `/second/${projectId}`,
     directory: `/second/${id}`, kind: parent ? "worktree" : "local_checkout",
     parentWorkspace: parent ? otherRef("workspace", parent) : null, parentAgent: null, status: indicator, indicator,
     background: false, labels: [], metadata: {}, indicatorLabel: null, pinnedAt: null, createdAt: ago(600),
     lastPromptAt: null, title: null, statusEnteredAt: null, archivingAt: null, diffStat: null,
   });
-  const otherMain = otherWorkspace("main", "第二主机工作区", "main", "atlas", "running");
-  const otherSub = { ...otherWorkspace("sub", "第二主机子目录", "feat/sub", "atlas", "running", otherMain.id),
+  const otherMain = otherWorkspace("main", fixtureText("第二主机工作区", "Secondary Host Workspace"), "main", "atlas", "running");
+  const otherSub = { ...otherWorkspace("sub", fixtureText("第二主机子目录", "Secondary Host Subfolder"), "feat/sub", "atlas", "running", otherMain.id),
     parentAgent: otherRef("agent", "layout") };
   workspaces.push(otherMain, otherSub);
   const otherAgent = (id: string, title: string, ws: PluginWorkspaceSnapshot, status: PluginAgentSnapshot["status"],
@@ -247,8 +257,8 @@ if (scenario === "hosts") {
     createdAt: ago(500), updatedAt: ago(4), lastActivityAt: ago(4), labels: {}, metadata: {},
   });
   agents.push(
-    otherAgent("layout", "第二主机布局", otherMain, "running"),
-    otherAgent("30000000-0000-4000-8000-000000000004", "第二主机子会话", otherSub, "idle", "layout"),
+    otherAgent("layout", fixtureText("第二主机布局", "Secondary Host Layout"), otherMain, "running"),
+    otherAgent("30000000-0000-4000-8000-000000000004", fixtureText("第二主机子会话", "Secondary Host Subsession"), otherSub, "idle", "layout"),
   );
 }
 
@@ -272,7 +282,7 @@ function fpNumbers(seed: number): number[] {
   return values;
 }
 
-function fpSample(index: number, language: "zh" | "en" | "ja", prompt: string, seed: number, overrides: Partial<{
+function fpSample(index: number, language: ChallengeLanguage, prompt: string, seed: number, overrides: Partial<{
   state: DetectionRecord["samples"][number]["state"];
   count: number;
   first_byte_ms: number | null;
@@ -326,8 +336,8 @@ export const fingerprintModels: PaseoModelTarget[] = [
     modelLabel: "Claude Sonnet 4.5",
     aliases: ["claude-sonnet-4-5-latest"],
     thinkingOptions: [
-      { id: "low", label: "低", isDefault: false },
-      { id: "high", label: "高", isDefault: true },
+      { id: "low", label: fixtureText("低", "Low"), isDefault: false },
+      { id: "high", label: fixtureText("高", "High"), isDefault: true },
     ],
     lowThinkingId: "low",
   },
@@ -340,7 +350,7 @@ export const fingerprintModels: PaseoModelTarget[] = [
     model: "claude-opus-4-1",
     modelLabel: "Claude Opus 4.1",
     aliases: [],
-    thinkingOptions: [{ id: "high", label: "高", isDefault: true }],
+    thinkingOptions: [{ id: "high", label: fixtureText("高", "High"), isDefault: true }],
     lowThinkingId: null,
   },
   {
@@ -353,8 +363,8 @@ export const fingerprintModels: PaseoModelTarget[] = [
     modelLabel: "GPT-5",
     aliases: [],
     thinkingOptions: [
-      { id: "low", label: "低", isDefault: false },
-      { id: "high", label: "高", isDefault: true },
+      { id: "low", label: fixtureText("低", "Low"), isDefault: false },
+      { id: "high", label: fixtureText("高", "High"), isDefault: true },
     ],
     lowThinkingId: "low",
   },
@@ -364,7 +374,7 @@ export const fingerprintProfiles: ProfileTarget[] = [
   {
     key: "profile:design",
     profileId: "design",
-    name: "界面设计",
+    name: fixtureText("界面设计", "UI Designer"),
     provider: "codex",
     model: "gpt-5",
     resolvedModel: "gpt-5",
@@ -374,7 +384,7 @@ export const fingerprintProfiles: ProfileTarget[] = [
   {
     key: "profile:review",
     profileId: "review",
-    name: "质量审查",
+    name: fixtureText("质量审查", "Quality Review"),
     provider: "claude",
     model: "sonnet",
     resolvedModel: "claude-sonnet-4-5",
@@ -384,7 +394,7 @@ export const fingerprintProfiles: ProfileTarget[] = [
   {
     key: "profile:docs",
     profileId: "docs",
-    name: "文档编辑",
+    name: fixtureText("文档编辑", "Doc Editor"),
     provider: "codex",
     model: "gpt-5-mini",
     resolvedModel: "gpt-5-mini",
@@ -397,7 +407,7 @@ export const fingerprintPresets: PresetView[] = [
   {
     id: "official",
     key: "preset:official",
-    name: "官方生产 API",
+    name: fixtureText("官方生产 API", "Official Production API"),
     baseUrl: "https://api.openai.com/v1",
     model: "gpt-4o",
     api: "auto",
@@ -410,7 +420,7 @@ export const fingerprintPresets: PresetView[] = [
   {
     id: "local",
     key: "preset:local",
-    name: "本地网关",
+    name: fixtureText("本地网关", "Local Gateway"),
     baseUrl: "http://127.0.0.1:8080/v1",
     model: "qwen-max",
     api: "chat_completions",
@@ -464,7 +474,7 @@ export const fingerprintBankError: BankStatus = {
   sourceKind: null,
   builtAt: null,
   cacheUpdatedAt: null,
-  error: "在线加载参考库失败，且未配置离线目录",
+  error: fixtureText("在线加载参考库失败，且未配置离线目录", "Failed to load the reference bank online and no offline directory is configured"),
 };
 
 export const fingerprintScheduler: SchedulerStatus = {
@@ -483,7 +493,7 @@ export const fingerprintScheduler: SchedulerStatus = {
     },
     {
       key: "preset:official",
-      label: "官方生产 API",
+      label: fixtureText("官方生产 API", "Official Production API"),
       missing: false,
       lastRunAt: fpMinutesAgo(120),
       lastVerdict: "match",
@@ -512,7 +522,7 @@ export const fingerprintPaseoTarget: TargetSnapshot = {
 const fpPresetTarget: TargetSnapshot = {
   key: "preset:official",
   kind: "preset",
-  label: "官方生产 API",
+  label: fixtureText("官方生产 API", "Official Production API"),
   provider: null,
   model: "gpt-4o",
   claimedModel: "gpt-4o",
@@ -523,7 +533,7 @@ const fpPresetTarget: TargetSnapshot = {
 const fpProfileTarget: TargetSnapshot = {
   key: "profile:design",
   kind: "profile",
-  label: "界面设计",
+  label: fixtureText("界面设计", "UI Designer"),
   provider: "codex",
   model: "gpt-5",
   claimedModel: "gpt-5",
@@ -544,11 +554,17 @@ const fpCrossTop: NonNullable<DetectionRecord["analysis"]>["top"] = [
   { model: "mistral-large", display_name: "Mistral Large", family: "mistral", family_name: "Mistral", score: 0.12, probability: 0.0002 },
 ];
 
-const fpCrossSamples = [
-  fpSample(0, "zh", fingerprintPromptZh, 3),
-  fpSample(1, "en", fingerprintPromptEn, 7),
-  fpSample(2, "ja", fingerprintPromptJa, 11),
-];
+const fpCrossSamples = previewEnglish
+  ? [
+      fpSample(0, "en", fingerprintPromptEn, 3),
+      fpSample(1, "fr", fingerprintPromptFr, 7),
+      fpSample(2, "en", fingerprintPromptEn, 11),
+    ]
+  : [
+      fpSample(0, "zh", fingerprintPromptZh, 3),
+      fpSample(1, "en", fingerprintPromptEn, 7),
+      fpSample(2, "ja", fingerprintPromptJa, 11),
+    ];
 
 export const fingerprintCrossRecord: DetectionRecord = {
   id: "rec-cross",
@@ -577,7 +593,11 @@ export const fingerprintCrossRecord: DetectionRecord = {
       { index: 2, parsed_numbers: 100, minimum_numbers: 100, accepted: true, raw_out_of_range_count: 0 },
     ],
     sequence: { autocorrelation: 0.18, small_step_share: 0.72, model_like: true },
-    evidence: { label: "统计匹配", reason: "与参考分布相近", method: "dubias-closed-set" },
+    evidence: {
+      label: fixtureText("统计匹配", "Statistical match"),
+      reason: fixtureText("与参考分布相近", "Close to reference distribution"),
+      method: "dubias-closed-set",
+    },
     top: fpCrossTop,
   },
   verdict: {
@@ -640,14 +660,14 @@ export const fingerprintFailedRecord: DetectionRecord = {
   target: fpProfileTarget,
   options: { count: 3, effort: "", stream: true, timeoutSec: 300 },
   status: "failed",
-  error: "连接超时",
-  samples: [fpSample(0, "zh", fingerprintPromptZh, 5, {
+  error: fixtureText("连接超时", "Connection timed out"),
+  samples: [fpSample(0, previewEnglish ? "en" : "zh", previewEnglish ? fingerprintPromptEn : fingerprintPromptZh, 5, {
     state: "failed",
     count: 0,
     first_byte_ms: null,
     duration_ms: null,
     response_model: null,
-    error: "连接超时",
+    error: fixtureText("连接超时", "Connection timed out"),
     raw_text: "",
     parsed: [],
   })],
@@ -673,20 +693,35 @@ export const fingerprintRunningView: RunView = {
   queuedAt: fpMinutesAgo(0.2),
   startedAt: fpMinutesAgo(0.15),
   finishedAt: null,
-  samples: [
-    {
-      index: 0, state: "complete", count: 100, expected_count: 100, first_byte_ms: 420, duration_ms: 1800,
-      response_model: "gpt-4o", error: null, language: "zh", prompt: fingerprintPromptZh,
-    },
-    {
-      index: 1, state: "streaming", count: 48, expected_count: 100, first_byte_ms: 510, duration_ms: null,
-      response_model: null, error: null, language: "en", prompt: fingerprintPromptEn,
-    },
-    {
-      index: 2, state: "waiting", count: 0, expected_count: 100, first_byte_ms: null, duration_ms: null,
-      response_model: null, error: null, language: "ja", prompt: fingerprintPromptJa,
-    },
-  ],
+  samples: previewEnglish
+    ? [
+        {
+          index: 0, state: "complete", count: 100, expected_count: 100, first_byte_ms: 420, duration_ms: 1800,
+          response_model: "gpt-4o", error: null, language: "en", prompt: fingerprintPromptEn,
+        },
+        {
+          index: 1, state: "streaming", count: 48, expected_count: 100, first_byte_ms: 510, duration_ms: null,
+          response_model: null, error: null, language: "fr", prompt: fingerprintPromptFr,
+        },
+        {
+          index: 2, state: "waiting", count: 0, expected_count: 100, first_byte_ms: null, duration_ms: null,
+          response_model: null, error: null, language: "en", prompt: fingerprintPromptEn,
+        },
+      ]
+    : [
+        {
+          index: 0, state: "complete", count: 100, expected_count: 100, first_byte_ms: 420, duration_ms: 1800,
+          response_model: "gpt-4o", error: null, language: "zh", prompt: fingerprintPromptZh,
+        },
+        {
+          index: 1, state: "streaming", count: 48, expected_count: 100, first_byte_ms: 510, duration_ms: null,
+          response_model: null, error: null, language: "en", prompt: fingerprintPromptEn,
+        },
+        {
+          index: 2, state: "waiting", count: 0, expected_count: 100, first_byte_ms: null, duration_ms: null,
+          response_model: null, error: null, language: "ja", prompt: fingerprintPromptJa,
+        },
+      ],
   recordId: null,
   verdict: null,
   error: null,
@@ -866,7 +901,7 @@ export function fingerprintRecordForVerdict(
     status: "completed",
     error: null,
     samples: code === "not_model"
-      ? base.samples.map(sample => ({ ...sample, parsed: [], count: 0, raw_text: "抱歉，我无法完成该请求。" }))
+      ? base.samples.map(sample => ({ ...sample, parsed: [], count: 0, raw_text: fixtureText("抱歉，我无法完成该请求。", "Sorry, I can't complete that request.") }))
       : base.samples,
     analysis,
     verdict,

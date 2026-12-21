@@ -74,12 +74,17 @@ export function usageProfileId(agent: TaggedAgent, profiles: readonly ProfileVie
   return inferred?.kind === "exact" ? inferred.profileId : undefined;
 }
 
-export function profileLabel(agent: TaggedAgent, profiles: readonly ProfileView[], inferred?: InferredProfile): string | null {
+export function profileLabel(
+  agent: TaggedAgent,
+  profiles: readonly ProfileView[],
+  inferred?: InferredProfile,
+  substituteLabel = "替补模型",
+): string | null {
   if (text(agent.metadata?.["auto-profile.profileId"]) === NONE_PROFILE_ID) return null;
   if (hasProfileTag(agent)) {
     return linkedProfile(agent, profiles)?.name ?? text(agent.metadata?.["auto-profile.profileName"]) ?? null;
   }
   if (!inferred) return null;
   if (inferred.kind === "exact") return inferred.profileName;
-  return inferred.substitute ? `${inferred.role} · 替补模型` : inferred.role;
+  return inferred.substitute ? `${inferred.role} · ${substituteLabel}` : inferred.role;
 }

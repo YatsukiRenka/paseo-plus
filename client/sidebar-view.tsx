@@ -1,4 +1,4 @@
-import { useHosts, useSettings, type PluginSidebarViewProps } from "@getpaseo/plugin/client";
+import { useHosts, useSettings, useTranslation, type PluginSidebarViewProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View, Platform, type ViewProps } from "react-native";
@@ -17,6 +17,7 @@ import { Button } from "./agent-detail";
 import { SidebarContextMenu, type SidebarContextMenuItem } from "./sidebar-context-menu";
 import { agentStatus, hostStatusLabel, markStatus, workspaceStatus } from "./status";
 import { StatusGlyph, type StatusValue } from "./status-glyph";
+import { messages } from "./translations";
 import { useFolderDisclosure } from "./use-disclosure";
 import { useHostSnapshots } from "./use-host-snapshots";
 import { useArchive, usePins } from "./use-sidebar-actions";
@@ -140,11 +141,12 @@ function CountCapsule({ theme, label, count, open, onPress, summary }: {
 }) {
   const [hovered, setHovered] = useState(false);
   const { colors, fontSize } = theme;
+  const { t } = useTranslation(messages);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityHint={summary && `子会话状态：${summary.text}`}
+      accessibilityHint={summary && t("sidebar.subsessionStatusHint", { status: summary.text })}
       accessibilityState={{ expanded: open }}
       aria-expanded={open}
       onPress={event => { event.stopPropagation(); onPress(); }}
@@ -168,15 +170,18 @@ function ProjectHeader({ theme, project, expanded, onToggle, onNew }: {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const { colors, fontSize } = theme;
-  const summary = !expanded && project.mark ? markStatus(project.mark, colors) : undefined;
+  const { t, locale } = useTranslation(messages);
+  const summary = !expanded && project.mark ? markStatus(project.mark, colors, locale) : undefined;
   return (
     <View style={{ ...rowStyle, minHeight: ROW_HEIGHT, borderRadius: 6, marginTop: 4, marginBottom: 2,
       backgroundColor: hovered ? colors.surface1 : "transparent" }}
       onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${project.label}，${project.workspaces} 个工作区，${expanded ? "已展开" : "已折叠"}`}
-        accessibilityHint={summary && `项目内会话状态：${summary.text}`}
+        accessibilityLabel={t("sidebar.projectAria", {
+          label: project.label, count: project.workspaces, state: expanded ? t("common.expanded") : t("common.collapsed"),
+        })}
+        accessibilityHint={summary && t("sidebar.projectStatusHint", { status: summary.text })}
         accessibilityState={{ expanded }}
         aria-expanded={expanded}
         onPress={onToggle}
@@ -193,7 +198,7 @@ function ProjectHeader({ theme, project, expanded, onToggle, onNew }: {
       {onNew && (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`在${project.label}中新建工作区`}
+          accessibilityLabel={t("sidebar.newWorkspaceAria", { label: project.label })}
           hitSlop={4}
           onPress={onNew}
           style={{ width: 22, height: 22, borderRadius: 5, alignItems: "center", justifyContent: "center",
@@ -236,19 +241,6 @@ function Shortcut({ theme, name, label, onPress }: {
 type Archive = ReturnType<typeof useArchive>;
 type ArchiveTarget = NonNullable<Archive["target"]>;
 
-function archiveMessage(target: ArchiveTarget) {
-  if (target.kind === "workspace") {
-    const ws = target.workspace;
-    return `归档整个工作区「${ws.title || ws.name || ws.id}」？\n主机：${target.host}（${ws.hostId}）\n将一并归档该工作区内的 ${target.sessionCount} 个会话${ws.kind === "worktree" ? "并移除关联工作树" : ""}。`;
-  }
-  const { agent } = target;
-  if (target.workspace) {
-    const ws = target.workspace;
-    return `归档「${agent.title || agent.id}」？\n主机：${target.host}（${agent.hostId}）\n这是工作区「${ws.title || ws.name || ws.id}」中的最后一个会话，将一并归档该工作区${ws.kind === "worktree" ? "（含关联工作树）" : ""}。`;
-  }
-  return `归档「${agent.title || agent.id}」？\n主机：${target.host}（${agent.hostId}）\n仅归档此会话并关闭其运行环境，不影响子会话或工作区。`;
-}
-
 function focusCancel(button: View | null) {
   button?.focus();
 }
@@ -256,22 +248,51 @@ function focusCancel(button: View | null) {
 function ArchivePrompt({ theme, archive }: { theme: Theme; archive: Archive }) {
   const { target, saving, cancel, confirm } = archive;
   const { colors, fontSize } = theme;
+  const { t } = useTranslation(messages);
   if (!target) return null;
+  const message = (() => {
+    if (target.kind === "workspace") {
+      const ws = target.workspace;
+      return t("sidebar.archive.workspaceTitle", {
+        name: ws.title || ws.name || ws.id,
+        host: target.host,
+        hostId: ws.hostId,
+        count: target.sessionCount,
+        suffix: ws.kind === "worktree" ? t("sidebar.archive.workspaceSuffix") : "",
+      });
+    }
+    const { agent } = target;
+    if (target.workspace) {
+      const ws = target.workspace;
+      return t("sidebar.archive.agentLastTitle", {
+        name: agent.title || agent.id,
+        host: target.host,
+        hostId: agent.hostId,
+        workspace: ws.title || ws.name || ws.id,
+        suffix: ws.kind === "worktree" ? t("sidebar.archive.agentLastSuffix") : "",
+      });
+    }
+    return t("sidebar.archive.agentTitle", {
+      name: agent.title || agent.id, host: target.host, hostId: agent.hostId,
+    });
+  })();
   const text = { color: colors.foreground, fontSize: fontSize?.base ?? 13 };
   const button = { minHeight: 32, paddingHorizontal: 12, justifyContent: "center" } as const;
   return (
     <View testID="sidebar-archive-confirm" style={{ padding: 12, gap: 8, backgroundColor: colors.surface1 }}>
       <Text accessibilityRole="alert" style={text}>
-        {archiveMessage(target)}
+        {message}
       </Text>
       <View style={{ ...rowStyle, justifyContent: "flex-end", gap: 8 }}>
-        <Pressable ref={focusCancel} accessibilityRole="button" accessibilityLabel="取消"
+        <Pressable ref={focusCancel} accessibilityRole="button" accessibilityLabel={t("common.cancel")}
           disabled={saving} onPress={cancel} style={button}>
-          <Text style={text}>取消</Text>
+          <Text style={text}>{t("common.cancel")}</Text>
         </Pressable>
-        <Button theme={theme} accessibilityLabel="确认归档" disabled={saving} onPress={confirm}
+        <Button theme={theme} accessibilityLabel={t("sidebar.archive.confirm")} disabled={saving} onPress={confirm}
           style={[button, { backgroundColor: colors.surface2 }]}>
-          <Text style={[text, { color: colors.statusDanger }]}>{saving ? "归档中…" : "确认归档"}</Text>
+          <Text style={[text, { color: colors.statusDanger }]}>
+            {saving ? t("sidebar.archive.archiving") : t("sidebar.archive.confirm")}
+          </Text>
         </Button>
       </View>
     </View>
@@ -288,6 +309,7 @@ function SessionTree({ theme, project, collapsed, toggle, navigation, active, di
   onMenu(menu: MenuState): void;
 }) {
   const { colors, fontSize } = theme;
+  const { t, locale } = useTranslation(messages);
   const flat: FlatRow[] = [];
   flatten(project.rows, 0, [], collapsed, flat);
   return (
@@ -297,13 +319,13 @@ function SessionTree({ theme, project, collapsed, toggle, navigation, active, di
         if (row.kind === "workspace") {
           const { ws } = row;
           const name = ws.title || ws.name;
-          const status = workspaceStatus(ws, colors);
+          const status = workspaceStatus(ws, colors, locale);
           const selected = !!active.workspace &&
             workspaceKey(active.workspace.hostId, active.workspace.id) === workspaceKey(ws.hostId, ws.id);
           return (
             <RowFrame key={"w:" + workspaceKey(ws.hostId, ws.id)} theme={theme} active={selected}>
               <RowButton theme={theme} active={selected} shortcuts={shortcuts}
-                label={`侧栏工作区：${name}，${status.text}`}
+                label={t("sidebar.workspaceRowAria", { name, status: status.text })}
                 onPress={() => { navigation.openWorkspace(ws.ref); dismiss(); }}
                 paddingLeft={paddingLeft}>
                 <Connectors depth={depth} guides={guides} last={last} colors={colors} />
@@ -317,7 +339,7 @@ function SessionTree({ theme, project, collapsed, toggle, navigation, active, di
         }
         const { agent } = row;
         const name = agent.title || agent.id;
-        const status = agentStatus(agent, colors);
+        const status = agentStatus(agent, colors, locale);
         const selected = !!active.agent && active.agent.id === agent.id && active.agent.hostId === agent.hostId;
         const key = agentDisclosureKey(agent.hostId, agent.id);
         const open = !collapsed(key);
@@ -340,14 +362,18 @@ function SessionTree({ theme, project, collapsed, toggle, navigation, active, di
           <RowFrame key={key} theme={theme} active={selected} onContextMenu={openMenu}
             actions={hoverActions ? <>
               {root && <Shortcut theme={theme} name={pinned ? "PinOff" : "Pin"}
-                label={`${pinned ? "取消置顶" : "置顶"}会话树：${name}`} onPress={pin} />}
-              <Shortcut theme={theme} name="Archive" label={`归档会话：${name}`} onPress={request} />
+                label={pinned ? t("sidebar.unpinTreeAria", { name }) : t("sidebar.pinTreeAria", { name })} onPress={pin} />}
+              <Shortcut theme={theme} name="Archive" label={t("sidebar.archiveSessionAria", { name })} onPress={request} />
               {root && <Shortcut theme={theme} name="FolderArchive"
-                label={`归档工作区：${name}`} onPress={requestWs} />}
+                label={t("sidebar.archiveWorkspaceAria", { name })} onPress={requestWs} />}
             </> : undefined}>
             <RowButton theme={theme} active={selected} shortcuts={shortcuts} pin={pin} archive={request} archiveWorkspace={requestWs}
               onLongPress={longPress}
-              label={`侧栏会话：${name}，${status.text}${row.count ? `，${row.count} 个子会话` : ""}${pinned ? "，已置顶" : ""}`}
+              label={t("sidebar.sessionRowAria", {
+                name, status: status.text,
+                children: row.count ? t("sidebar.childrenSuffix", { count: row.count }) : "",
+                pinned: pinned ? t("sidebar.pinnedSuffix") : "",
+              })}
               onPress={() => { navigation.openAgent(agent.ref); dismiss(); }}
               paddingLeft={paddingLeft}>
               <Connectors depth={depth} guides={guides} last={last} colors={colors} />
@@ -358,8 +384,10 @@ function SessionTree({ theme, project, collapsed, toggle, navigation, active, di
               <StatusGlyph value={status} />
             </RowButton>
             {row.count > 0 && (
-              <CountCapsule theme={theme} label={`${name}的${row.count}个子会话，${open ? "已展开" : "已折叠"}`}
-                summary={row.descendantMark && markStatus(row.descendantMark, colors)}
+              <CountCapsule theme={theme} label={t("sidebar.subsessionToggleAria", {
+                name, count: row.count, state: open ? t("common.expanded") : t("common.collapsed"),
+              })}
+                summary={row.descendantMark && markStatus(row.descendantMark, colors, locale)}
                 count={row.count} open={open} onPress={() => toggle(key)} />
             )}
           </RowFrame>
@@ -372,6 +400,7 @@ function SessionTree({ theme, project, collapsed, toggle, navigation, active, di
 export function SidebarView(props: PluginSidebarViewProps) {
   const { theme, active, navigation, dismiss } = props;
   const { colors, fontSize } = theme;
+  const { t, locale } = useTranslation(messages);
   const configured = useHosts();
   const hosts = useMemo<HostSummary[]>(() => configured.map(host => ({
     serverId: host.serverId, label: host.label, status: host.status,
@@ -383,7 +412,10 @@ export function SidebarView(props: PluginSidebarViewProps) {
   const shortcuts = shortcutsState.status === "ready" && shortcutsState.values.enabled &&
     !hasDuplicateShortcuts(shortcutsState.values) ? shortcutsState.values : null;
   const hoverActions = useCanHoverActions();
-  const groups = useMemo(() => sidebarHosts(hosts, workspaces, agents, pins.pins), [hosts, workspaces, agents, pins.pins]);
+  const groups = useMemo(
+    () => sidebarHosts(hosts, workspaces, agents, pins.pins, t("common.workspaceUnavailable")),
+    [hosts, workspaces, agents, pins.pins, t],
+  );
   const wsByKey = useMemo(() => new Map(workspaces.map(ws => [workspaceKey(ws.hostId, ws.id), ws])), [workspaces]);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const { collapsed, toggle, error, loading: foldersLoading } = useFolderDisclosure("sidebar");
@@ -401,12 +433,12 @@ export function SidebarView(props: PluginSidebarViewProps) {
     const requestWs = ws && archive.canArchiveWorkspace(ws) ? () => archive.requestWorkspace(ws) : undefined;
     const items: SidebarContextMenuItem[] = [
       ...(menu.root ? [{
-        label: pinned ? "取消置顶会话树" : "置顶会话树", icon: pinned ? "PinOff" : "Pin",
+        label: pinned ? t("sidebar.menu.unpin") : t("sidebar.menu.pin"), icon: pinned ? "PinOff" : "Pin",
         disabled: !pin, onPress: pin,
       }] : []),
-      { label: "归档会话…", icon: "Archive", danger: true, disabled: !request, onPress: request },
+      { label: t("sidebar.menu.archiveSession"), icon: "Archive", danger: true, disabled: !request, onPress: request },
       ...(ws ? [{
-        label: "归档整个工作区…", icon: "FolderArchive", danger: true, disabled: !requestWs, onPress: requestWs,
+        label: t("sidebar.menu.archiveWorkspace"), icon: "FolderArchive", danger: true, disabled: !requestWs, onPress: requestWs,
       }] : []),
     ];
     menuView = { title: name, workspaceName: ws ? ws.title || ws.name : undefined, items };
@@ -415,19 +447,21 @@ export function SidebarView(props: PluginSidebarViewProps) {
     <View style={{ flex: 1, minHeight: 0, backgroundColor: colors.surface0 }}>
       {probes}
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 4, gap: 2 }}>
-        {loading && <Text style={[meta, { padding: 12 }]}>正在加载…</Text>}
+        {loading && <Text style={[meta, { padding: 12 }]}>{t("common.loading")}</Text>}
         {!loading && groups.map(host => {
           const hKey = hostDisclosureKey(host.id);
           const expanded = !collapsed(hKey);
           return (
             <View key={hKey} style={{ marginBottom: 6 }}>
-              <Button theme={theme} accessibilityLabel={`${host.label}，${host.workspaces} 个工作区，${expanded ? "已展开" : "已折叠"}`}
+              <Button theme={theme} accessibilityLabel={t("sidebar.projectAria", {
+                label: host.label, count: host.workspaces, state: expanded ? t("common.expanded") : t("common.collapsed"),
+              })}
                 accessibilityState={{ expanded }} aria-expanded={expanded} onPress={() => toggle(hKey)}
                 style={[rowStyle, { minHeight: 32, paddingHorizontal: 8, gap: 8, backgroundColor: colors.surface1, borderRadius: 6 }]}>
                 <Chevron theme={theme} expanded={expanded} />
                 <Icon name="Server" size={14} color={colors.foregroundMuted} />
                 <Text numberOfLines={1} style={[body, { flex: 1, minWidth: 0, fontWeight: "600" }]}>{host.label}</Text>
-                {!!hostStatusLabel(host.status) && <Text style={[meta, { flexShrink: 0 }]}>{hostStatusLabel(host.status)}</Text>}
+                {!!hostStatusLabel(host.status, locale) && <Text style={[meta, { flexShrink: 0 }]}>{hostStatusLabel(host.status, locale)}</Text>}
                 <Text style={[meta, { flexShrink: 0 }]}>{host.workspaces}</Text>
               </Button>
               {expanded && host.projects.map(project => {
@@ -450,13 +484,13 @@ export function SidebarView(props: PluginSidebarViewProps) {
             </View>
           );
         })}
-        {!loading && !groups.length && <Text style={[meta, { padding: 12 }]}>暂无已连接主机。</Text>}
+        {!loading && !groups.length && <Text style={[meta, { padding: 12 }]}>{t("sidebar.noHosts")}</Text>}
       </ScrollView>
       {error && <Text accessibilityRole="alert" style={[meta, { padding: 8, color: colors.statusDanger }]}>
-        文件夹折叠设置失败：{error}
+        {t("sidebar.folderError", { error })}
       </Text>}
       {pins.error && <Text accessibilityRole="alert" style={[meta, { padding: 8, color: colors.statusDanger }]}>
-        置顶设置失败：{pins.error}
+        {t("sidebar.pinsError", { error: pins.error })}
       </Text>}
       {!!archive.error && <Text accessibilityRole="alert" style={[meta, { padding: 8, color: colors.statusDanger }]}>
         {archive.error}

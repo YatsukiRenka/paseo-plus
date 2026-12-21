@@ -3,14 +3,14 @@
   "name": "Paseo Plus",
   "description": "Multi-host session tree, team dashboard, session usage analytics, auto-profile injection, in-project worktrees, and model fingerprint detection.",
   "media": [
-    "assets/sidebar-dashboard.png",
-    "assets/sidebar-context-menu.png",
-    "assets/usage-stats.png",
-    "assets/profiles-view.png",
-    "assets/fingerprint-workbench.png",
-    "assets/fingerprint-running.png",
-    "assets/fingerprint-history.png",
-    "assets/fingerprint-settings.png"
+    "assets/sidebar-dashboard-en.png",
+    "assets/sidebar-context-menu-en.png",
+    "assets/usage-stats-en.png",
+    "assets/profiles-view-en.png",
+    "assets/fingerprint-workbench-en.png",
+    "assets/fingerprint-running-en.png",
+    "assets/fingerprint-history-en.png",
+    "assets/fingerprint-settings-en.png"
   ],
   "requirements": {
     "paseo": ">=0.21.3"
@@ -23,14 +23,14 @@
       "name": "Paseo Plus",
       "description": "多主机会话树、团队看板、会话用量统计、自动配置注入、项目内 Worktree 与模型指纹检测。",
       "media": [
-        "assets/sidebar-dashboard.png",
-        "assets/sidebar-context-menu.png",
-        "assets/usage-stats.png",
-        "assets/profiles-view.png",
-        "assets/fingerprint-workbench.png",
-        "assets/fingerprint-running.png",
-        "assets/fingerprint-history.png",
-        "assets/fingerprint-settings.png"
+        "assets/sidebar-dashboard-zh-CN.png",
+        "assets/sidebar-context-menu-zh-CN.png",
+        "assets/usage-stats-zh-CN.png",
+        "assets/profiles-view-zh-CN.png",
+        "assets/fingerprint-workbench-zh-CN.png",
+        "assets/fingerprint-running-zh-CN.png",
+        "assets/fingerprint-history-zh-CN.png",
+        "assets/fingerprint-settings-zh-CN.png"
       ]
     }
   }

@@ -110,6 +110,7 @@ export function sidebarHosts(
   workspaces: readonly PluginWorkspaceSnapshot[],
   agents: readonly PluginAgentSnapshot[],
   pins: ReadonlySet<string> = new Set(),
+  unavailableWorkspaceLabel = "工作区不可用",
 ): SidebarHost[] {
   return hosts.map(host => {
     const hostWorkspaces = workspaces.filter(ws => ws.hostId === host.serverId);
@@ -168,7 +169,7 @@ export function sidebarHosts(
       let project = projects.get(id);
       if (!project) {
         project = {
-          id, hostId: host.serverId, label: ws?.projectDisplayName ?? "工作区不可用",
+          id, hostId: host.serverId, label: ws?.projectDisplayName ?? unavailableWorkspaceLabel,
           project: ws?.project ?? null, workspaces: 0, rows: [],
         };
         projects.set(id, project);

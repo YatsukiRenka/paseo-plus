@@ -1,4 +1,4 @@
-import { useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
+import { useRpc, useTranslation, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
@@ -25,6 +25,7 @@ import {
   type ExternalDraft,
   type TargetSelection,
 } from "./fingerprint-targets";
+import { messages, type Translate } from "./translations";
 import {
   errorMessage,
   runPhaseLabel,
@@ -36,17 +37,18 @@ import {
 type Theme = PluginScreenProps["theme"];
 type Tab = "run" | "history" | "settings";
 
-function BankPill({ theme, bank, onPressSettings }: {
+function BankPill({ theme, bank, onPressSettings, t }: {
   theme: Theme;
   bank: BankStatus | null;
   onPressSettings(): void;
+  t: Translate;
 }) {
   const { colors, fontSize } = theme;
   const state = bank?.state ?? "loading";
-  const label = state === "ready" ? "参考库就绪"
-    : state === "loading" ? "参考库加载中…"
-      : state === "unloaded" ? "参考库未加载"
-        : "参考库不可用";
+  const label = state === "ready" ? t("fingerprint.bank.ready")
+    : state === "loading" ? t("fingerprint.bank.loading")
+      : state === "unloaded" ? t("fingerprint.bank.unloaded")
+        : t("fingerprint.bank.unavailable");
   const color = state === "ready" ? colors.statusSuccess
     : state === "error" ? colors.statusDanger : colors.foregroundMuted;
   const content = (
@@ -69,7 +71,7 @@ function BankPill({ theme, bank, onPressSettings }: {
       <Button
         theme={theme}
         accessibilityRole="button"
-        accessibilityLabel="参考库不可用，前往设置"
+        accessibilityLabel={t("fingerprint.bank.unavailableAria")}
         onPress={onPressSettings}
         style={{ borderRadius: 12 }}
       >
@@ -95,6 +97,7 @@ function PhasePill({ theme, label }: { theme: Theme; label: string }) {
 
 function FingerprintWorkbench(screen: PluginScreenProps) {
   const { theme, host, layout } = screen;
+  const { t } = useTranslation(messages);
   const { colors, fontSize } = theme;
   const base = fontSize?.base ?? 14;
   const small = fontSize?.sm ?? 12;
@@ -207,7 +210,7 @@ function FingerprintWorkbench(screen: PluginScreenProps) {
       if (cancelled) return;
       setRecordLoading(false);
       if (result) setRecord(result);
-      else setRecordError(new Error("检测记录不存在"));
+      else setRecordError(new Error(t("fingerprint.errors.recordMissing")));
     }, error => {
       if (cancelled) return;
       setRecordLoading(false);
@@ -248,6 +251,7 @@ function FingerprintWorkbench(screen: PluginScreenProps) {
     const built = buildRunTargetInput(
       effectiveSelection,
       effectiveSelection.kind === "external" ? undefined : submission.claimedModel,
+      t,
     );
     if ("error" in built) {
       setRunError(built.error);
@@ -271,7 +275,7 @@ function FingerprintWorkbench(screen: PluginScreenProps) {
     setRunError(null);
     try {
       const result = await cancelRun({ runId });
-      if (!result.ok) setRunError("任务已结束，无法取消");
+      if (!result.ok) setRunError(t("fingerprint.errors.cancelRunFailed"));
     } catch (error) {
       setRunError(errorMessage(error));
     }
@@ -286,17 +290,17 @@ function FingerprintWorkbench(screen: PluginScreenProps) {
     }
   }
 
-  const phaseText = runPhaseLabel(activeRun, queuedRuns.length);
+  const phaseText = runPhaseLabel(activeRun, queuedRuns.length, t);
   const connectionErrors: string[] = [];
-  if (statusState.error) connectionErrors.push(`实时状态连接中断：${errorMessage(statusState.error)}`);
-  if (alerts.error) connectionErrors.push(`提醒订阅连接中断：${errorMessage(alerts.error)}`);
-  if (ackError) connectionErrors.push(`未读确认失败：${ackError}`);
-  const statusError = connectionErrors.length > 0 ? connectionErrors.join("；") : null;
+  if (statusState.error) connectionErrors.push(t("fingerprint.errors.statusDisconnected", { error: errorMessage(statusState.error) }));
+  if (alerts.error) connectionErrors.push(t("fingerprint.errors.alertsDisconnected", { error: errorMessage(alerts.error) }));
+  if (ackError) connectionErrors.push(t("fingerprint.errors.ackFailed", { error: ackError }));
+  const statusError = connectionErrors.length > 0 ? connectionErrors.join(t("fingerprint.errors.separator")) : null;
   const minHeight = compact ? 44 : 36;
   const tabItems: { id: Tab; label: string }[] = [
-    { id: "run", label: "检测" },
-    { id: "history", label: "历史" },
-    { id: "settings", label: "设置" },
+    { id: "run", label: t("fingerprint.tabs.check") },
+    { id: "history", label: t("fingerprint.tabs.history") },
+    { id: "settings", label: t("fingerprint.tabs.settings") },
   ];
   const tabBar = (
     <View style={{
@@ -345,8 +349,8 @@ function FingerprintWorkbench(screen: PluginScreenProps) {
   const header = compact ? (
     <View style={{ gap: 8 }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-        <Text accessibilityRole="header" style={title}>模型指纹</Text>
-        <BankPill theme={theme} bank={bank} onPressSettings={() => setTab("settings")} />
+        <Text accessibilityRole="header" style={title}>{t("fingerprint.title")}</Text>
+        <BankPill theme={theme} bank={bank} onPressSettings={() => setTab("settings")} t={t} />
         {phaseText ? <PhasePill theme={theme} label={phaseText} /> : null}
       </View>
       {tabBar}
@@ -354,8 +358,8 @@ function FingerprintWorkbench(screen: PluginScreenProps) {
   ) : (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 }}>
       <View style={{ flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-        <Text accessibilityRole="header" style={title}>模型指纹</Text>
-        <BankPill theme={theme} bank={bank} onPressSettings={() => setTab("settings")} />
+        <Text accessibilityRole="header" style={title}>{t("fingerprint.title")}</Text>
+        <BankPill theme={theme} bank={bank} onPressSettings={() => setTab("settings")} t={t} />
         {phaseText ? <PhasePill theme={theme} label={phaseText} /> : null}
       </View>
       {tabBar}
@@ -434,7 +438,7 @@ function FingerprintWorkbench(screen: PluginScreenProps) {
             theme={theme}
             testID="fingerprint-status-retry"
             accessibilityRole="button"
-            accessibilityLabel="重试"
+            accessibilityLabel={t("common.retry")}
             onPress={() => {
               setAckError(null);
               statusState.retry();
@@ -451,7 +455,7 @@ function FingerprintWorkbench(screen: PluginScreenProps) {
               backgroundColor: colors.surface2,
             }}
           >
-            <Text style={{ color: colors.statusDanger, fontSize: base }}>重试</Text>
+            <Text style={{ color: colors.statusDanger, fontSize: base }}>{t("common.retry")}</Text>
           </Button>
         </View>
       ) : null}

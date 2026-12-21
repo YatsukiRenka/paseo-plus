@@ -1,5 +1,5 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { useHosts } from "@getpaseo/plugin/client";
+import { useHosts, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
@@ -12,8 +12,9 @@ import { toReadings } from "../shared/usage";
 import type { HostSummary } from "../shared/visibility";
 import { AgentDetail, Button, Status } from "./agent-detail";
 import { ProfilesView } from "./profiles-view";
-import { agentStatus, chips, defaultFilter, hostStatusLabel, labels, markStatus, relativeTime, workspaceStatus } from "./status";
+import { agentStatus, chips, defaultFilter, hostStatusLabel, markStatus, relativeTime, statusLabels, workspaceStatus } from "./status";
 import { StatusGlyph } from "./status-glyph";
+import { messages } from "./translations";
 import { teamRows } from "./team-rows";
 import { formatUsage } from "./usage-format";
 import { useDisclosure, useFolderDisclosure } from "./use-disclosure";
@@ -33,27 +34,31 @@ function Chevron({ theme, expanded }: { theme: Theme; expanded: boolean }) {
   return <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={16} color={theme.colors.foregroundMuted} />;
 }
 
-const loadingValues = { turnsSteps: "…", speed: "…", tokens: "…", cache: "…", label: "用量统计加载中" };
+function usageLoadingValues(label: string) {
+  return { turnsSteps: "…", speed: "…", tokens: "…", cache: "…", label };
+}
 
 function ProjectHeading({ theme, project, inline, compact, usage, expanded, onPress }: {
   theme: Theme; project: Extract<TreeNode, { kind: "project" }>; inline: boolean; compact: boolean;
   usage: ReturnType<typeof useUsage> | undefined; expanded: boolean; onPress: () => void;
 }) {
   const { colors, fontSize } = theme;
+  const { t, locale } = useTranslation(messages);
   const caption = { fontSize: fontSize?.sm ?? 12, color: colors.foregroundMuted };
   const readings = usage ? projectReadings(project, usage.results) : undefined;
   const mark = expanded ? undefined : subtreeActivity(project).mark;
-  const summary = mark && markStatus(mark, colors);
+  const summary = mark && markStatus(mark, colors, locale);
   const { known, of } = readings ?? { known: 0, of: 0 };
   const partial = !!usage && !usage.loading && known > 0 && known < of;
-  const values = !usage || usage.loading ? loadingValues : formatUsage(readings!);
-  const retry = "用量统计暂不可用，正在重试。";
-  const switchHost = "切换主机后查看用量。";
-  const label = !usage ? switchHost : usage.error ? retry : values.label + (partial ? `，${of} 个会话中 ${known} 个有数据` : "");
+  const values = !usage || usage.loading ? usageLoadingValues(t("dashboard.loadingValuesLabel")) : formatUsage(readings!, locale);
+  const retry = t("common.usageUnavailableRetry");
+  const switchHost = t("common.switchHostToViewUsage");
+  const label = !usage ? switchHost : usage.error ? retry
+    : values.label + (partial ? t("dashboard.partialSuffix", { of, known }) : "");
   return (
     <View accessibilityRole="header">
-      <Button theme={theme} accessibilityLabel={`${project.label}，项目汇总，${label}`}
-        accessibilityHint={summary && `项目内会话状态：${summary.text}`}
+      <Button theme={theme} accessibilityLabel={t("dashboard.projectSummaryAria", { label: project.label, summary: label })}
+        accessibilityHint={summary && t("dashboard.projectStatusHint", { status: summary.text })}
         accessibilityState={{ expanded }} aria-expanded={expanded} onPress={onPress}
         style={[inline && row, { paddingLeft: 12, paddingRight: compact ? 8 : 40, paddingVertical: 8,
           gap: 8, backgroundColor: colors.surface2, borderRadius: 0 }]}>
@@ -81,9 +86,12 @@ function HostHeading({ theme, host, count, expanded, onPress }: {
   theme: Theme; host: Extract<TreeNode, { kind: "host" }>; count: number; expanded: boolean; onPress: () => void;
 }) {
   const { colors, fontSize } = theme;
-  const status = hostStatusLabel(host.status);
+  const { t, locale } = useTranslation(messages);
+  const status = hostStatusLabel(host.status, locale);
   return (
-    <Button theme={theme} accessibilityLabel={`${host.label}，${count} 个会话，${expanded ? "已展开" : "已折叠"}`}
+    <Button theme={theme} accessibilityLabel={t("dashboard.hostAria", {
+      label: host.label, count, state: expanded ? t("common.expanded") : t("common.collapsed"),
+    })}
       accessibilityState={{ expanded }} aria-expanded={expanded} onPress={onPress}
       style={[row, { minHeight: 40, paddingLeft: 12, paddingRight: 12, gap: 8,
         borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface2, borderRadius: 0 }]}>
@@ -92,7 +100,7 @@ function HostHeading({ theme, host, count, expanded, onPress }: {
       <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, fontSize: fontSize?.base ?? 14, fontWeight: "600", color: colors.foreground }}>{host.label}</Text>
       {!!status && <Text style={{ fontSize: fontSize?.sm ?? 12, color: host.status === "error" ? colors.statusDanger : colors.foregroundMuted }}>{status}</Text>}
       <View style={{ flexGrow: 1 }} />
-      <Text style={{ fontSize: fontSize?.sm ?? 12, color: colors.foregroundMuted }}>{count} 个会话</Text>
+      <Text style={{ fontSize: fontSize?.sm ?? 12, color: colors.foregroundMuted }}>{t("dashboard.hostCount", { count })}</Text>
     </Button>
   );
 }
@@ -104,6 +112,7 @@ function countAgents(node: TreeNode): number {
 
 function UsageRow({ theme, values, headings }: { theme: Theme; values: ReturnType<typeof formatUsage>; headings?: boolean }) {
   const { colors, fontSize } = theme;
+  const { t } = useTranslation(messages);
   const text = { textAlign: "right", fontSize: fontSize?.sm ?? 12, color: colors.foregroundMuted } as const;
   const cell = (title: string, value: string, width: number) => (
     <View style={{ width, flexShrink: 1, gap: 4 }}>
@@ -113,8 +122,8 @@ function UsageRow({ theme, values, headings }: { theme: Theme; values: ReturnTyp
   );
   return (
     <View style={[row, { gap: 8, justifyContent: "flex-end", flexShrink: 1, alignItems: "flex-start" }]}>
-      {cell("轮/步", values.turnsSteps, 64)}{cell("输出速率", values.speed, 64)}
-      {cell("Token", values.tokens, 56)}{cell("缓存命中", values.cache, 48)}
+      {cell(t("dashboard.usageHeadings.turnsSteps"), values.turnsSteps, 64)}{cell(t("dashboard.usageHeadings.speed"), values.speed, 64)}
+      {cell(t("dashboard.usageHeadings.tokens"), values.tokens, 56)}{cell(t("dashboard.usageHeadings.cache"), values.cache, 48)}
     </View>
   );
 }
@@ -125,6 +134,8 @@ function TeamList({ screen, compact, data, list, filter, toggleRow }: {
 }) {
   const { theme, host, navigation } = screen;
   const { colors, fontSize } = theme;
+  const { t, locale } = useTranslation(messages);
+  const separator = t("common.listSeparator");
   const [selected, setSelected] = useState<{ id: string; hostId?: string; linkedFrom?: TeamFilter }>();
   const [listWidth, setListWidth] = useState(0);
   const [now, setNow] = useState(Date.now);
@@ -166,17 +177,17 @@ function TeamList({ screen, compact, data, list, filter, toggleRow }: {
     );
     if (node.kind === "workspace") {
       const { ws } = node;
-      const status = workspaceStatus(ws, colors);
+      const status = workspaceStatus(ws, colors, locale);
       const branch = ws.branch !== ws.name && ws.branch;
       return (
-        <Button key={key} theme={theme} accessibilityLabel={[ws.name, branch, status.text].filter(Boolean).join("，")}
+        <Button key={key} theme={theme} accessibilityLabel={[ws.name, branch, status.text].filter(Boolean).join(separator)}
           accessibilityState={{ expanded }} aria-expanded={expanded} onPress={onPress}
           style={[row, { minHeight, gap: 8, paddingLeft, paddingRight: 12, borderBottomWidth: 1, borderColor: colors.border, borderRadius: 0 }]}>
           <Chevron theme={theme} expanded={expanded} />
           <Icon name={expanded ? "FolderOpen" : "Folder"} size={16} color={colors.foregroundMuted} />
           <Text numberOfLines={1} style={[body, { fontWeight: "600", flexShrink: 1 }]}>{ws.name}</Text>
           {!!branch && <Text numberOfLines={1} style={[meta, { flexShrink: 1, fontFamily: "monospace", fontSize: fontSize?.code ?? 13 }]}>{branch}</Text>}
-          {ws.kind === "worktree" && <Text style={[meta, { backgroundColor: colors.surface2, borderRadius: 4, paddingHorizontal: 4 }]}>工作树</Text>}
+          {ws.kind === "worktree" && <Text style={[meta, { backgroundColor: colors.surface2, borderRadius: 4, paddingHorizontal: 4 }]}>{t("dashboard.worktree")}</Text>}
           <View style={{ flexGrow: 1 }} />
           <Status theme={theme} value={status} />
         </Button>
@@ -184,14 +195,15 @@ function TeamList({ screen, compact, data, list, filter, toggleRow }: {
     }
     const { agent } = node;
     const active = !compact && agent.id === current?.id && agent.hostId === current?.hostId;
-    const title = agent.title || "未命名";
-    const status = agentStatus(agent, colors);
+    const title = agent.title || t("common.untitled");
+    const status = agentStatus(agent, colors, locale);
     const workspace = workspaces.get(`${agent.hostId}:${agent.workspaceId}`)?.name || agent.workspaceId;
-    const profile = node.profileLabel || "未标记";
-    const time = relativeTime(agent.lastActivityAt, now);
+    const profile = node.profileLabel || t("common.unlabeled");
+    const time = relativeTime(agent.lastActivityAt, now, locale);
     const ownHost = agent.hostId === host.id;
-    const values = !ownHost ? formatUsage(toReadings(null))
-      : usage.loading ? loadingValues : formatUsage(toReadings(usage.results.get(agent.id)?.stats ?? null));
+    const values = !ownHost ? formatUsage(toReadings(null), locale)
+      : usage.loading ? usageLoadingValues(t("dashboard.loadingValuesLabel"))
+        : formatUsage(toReadings(usage.results.get(agent.id)?.stats ?? null), locale);
     const stats = <UsageRow theme={theme} values={values} />;
     const name = <>
       {childAgent && <Icon name="CornerDownRight" size={16} color={colors.foregroundMuted} />}
@@ -201,11 +213,13 @@ function TeamList({ screen, compact, data, list, filter, toggleRow }: {
     return (
       <View key={key} style={[row, { paddingLeft, opacity: node.contextOnly ? 0.6 : 1, backgroundColor: active ? colors.surface2 : colors.surface1 }]}>
         {node.children.length > 0 ? <Button theme={theme} accessibilityState={{ expanded }} aria-expanded={expanded} onPress={onPress}
-          accessibilityLabel={`${expanded ? "收起" : "展开"} ${title} 的子智能体`}
+          accessibilityLabel={t("dashboard.subagentToggleAria", {
+            action: expanded ? t("common.collapse") : t("common.expand"), title,
+          })}
           style={[slot, { alignItems: "center", justifyContent: inline ? "center" : "flex-start", paddingTop: compact ? 8 : inline ? 0 : 12 }]}>
           <Chevron theme={theme} expanded={expanded} />
         </Button> : <View style={slot} />}
-        <Button theme={theme} accessibilityLabel={[title, status.text, workspace, profile, ownHost ? values.label : "用量需切换主机"].join("，")}
+        <Button theme={theme} accessibilityLabel={[title, status.text, workspace, profile, ownHost ? values.label : t("dashboard.usageNeedsHost")].join(separator)}
           accessibilityState={{ selected: active }} aria-selected={active}
           onPress={() => select(agent.id, agent.hostId)} style={{ flex: 1, minHeight: compact ? 64 : inline ? 36 : 52, justifyContent: "center", paddingRight: 8 }}>
           {compact ? <>
@@ -221,7 +235,7 @@ function TeamList({ screen, compact, data, list, filter, toggleRow }: {
           </View>}
           {!inline && stats}
         </Button>
-        {!compact && <Button theme={theme} accessibilityLabel={"打开会话，" + title} disabled={!navigation}
+        {!compact && <Button theme={theme} accessibilityLabel={t("common.openSessionAria", { title })} disabled={!navigation}
           onPress={() => navigation?.openAgent({ agentId: agent.id, serverId: agent.hostId })}
           style={{ width: 32, height: 36, justifyContent: "center", alignItems: "center" }}>
           <Icon name="ArrowUpRight" size={16} color={colors.foregroundMuted} />
@@ -239,7 +253,7 @@ function TeamList({ screen, compact, data, list, filter, toggleRow }: {
         <AgentDetail screen={screen} agent={current} profile={data.label(current)} agents={data.agents}
           workspace={workspaces.get(`${current.hostId}:${current.workspaceId}`)} select={select}
           usage={current.hostId === host.id ? usage : unavailableUsage}
-          usageHint={current.hostId === host.id ? undefined : "此会话属于其他主机，切换主机后查看用量。"} />
+          usageHint={current.hostId === host.id ? undefined : t("common.otherHostUsageHint")} />
       </View>}
     </View>
   );
@@ -248,6 +262,8 @@ function TeamList({ screen, compact, data, list, filter, toggleRow }: {
 export function DashboardScreen(screen: PluginScreenProps) {
   const { theme, layout, host } = screen;
   const { colors, fontSize } = theme;
+  const { t, locale } = useTranslation(messages);
+  const labels = statusLabels(locale);
   const [narrow, setNarrow] = useState(false);
   const [focused, setFocused] = useState(false);
   const [profiles, setProfiles] = useState(false);
@@ -274,15 +290,15 @@ export function DashboardScreen(screen: PluginScreenProps) {
     <View style={[row, { flex: compact ? undefined : 2, minHeight: compact ? 44 : 36, paddingHorizontal: 12, gap: 8,
       backgroundColor: colors.surface1, borderRadius: 8, borderWidth: focused ? 2 : 1, borderColor: focused ? colors.accent : colors.border }]}>
       <Icon name="Search" size={16} color={colors.foregroundMuted} />
-      <TextInput placeholder={profiles ? "搜索配置…" : "搜索名称、分支、配置…"} placeholderTextColor={colors.foregroundMuted}
-        accessibilityLabel={profiles ? "搜索配置" : "搜索名称、分支、配置"} value={filter.query}
+      <TextInput placeholder={profiles ? t("dashboard.searchProfilesPlaceholder") : t("dashboard.searchGeneralPlaceholder")} placeholderTextColor={colors.foregroundMuted}
+        accessibilityLabel={profiles ? t("dashboard.searchProfilesAria") : t("dashboard.searchGeneralAria")} value={filter.query}
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onChangeText={query => setFilter({ ...filter, query })}
         style={[body, { flex: 1, padding: 0 }]} />
     </View>
   );
   const tabs = (
     <View style={[row, { padding: 4, backgroundColor: colors.surface2, borderRadius: 8 }]}>
-      {["团队", "配置"].map((title, index) => {
+      {[t("dashboard.tabs.team"), t("dashboard.tabs.profiles")].map((title, index) => {
         const active = profiles === (index === 1);
         return <Button key={title} theme={theme} accessibilityRole="tab" accessibilityState={{ selected: active }}
           onPress={() => { setProfiles(index === 1); setFilter({ ...filter, query: "" }); }}
@@ -293,9 +309,9 @@ export function DashboardScreen(screen: PluginScreenProps) {
     </View>
   );
   const toggle = (
-    <Button theme={theme} accessibilityRole="switch" accessibilityLabel="显示后台助手" accessibilityState={{ checked: filter.showBackground }}
+    <Button theme={theme} accessibilityRole="switch" accessibilityLabel={t("dashboard.showBackground")} accessibilityState={{ checked: filter.showBackground }}
       onPress={() => setFilter({ ...filter, showBackground: !filter.showBackground })} style={[row, { gap: 8, minHeight: compact ? 44 : 36 }]}>
-      <Text style={body}>显示后台助手</Text>
+      <Text style={body}>{t("dashboard.showBackground")}</Text>
       <View style={{ width: 36, padding: 4, borderRadius: 12, alignItems: filter.showBackground ? "flex-end" : "flex-start",
         backgroundColor: filter.showBackground ? colors.accent : colors.surface2 }}>
         <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: filter.showBackground ? colors.accentForeground : colors.foregroundMuted }} />
@@ -303,13 +319,13 @@ export function DashboardScreen(screen: PluginScreenProps) {
     </Button>
   );
   function team(): ReactNode {
-    if (loading || normal.loading) return <Text style={body}>正在加载…</Text>;
-    if (!agents.length) return <Text style={body}>所有主机暂无智能体。新建会话后会自动出现。</Text>;
+    if (loading || normal.loading) return <Text style={body}>{t("common.loading")}</Text>;
+    if (!agents.length) return <Text style={body}>{t("dashboard.emptyAgents")}</Text>;
     if (!counts[filter.status]) return (
       <View style={{ alignItems: "center", paddingVertical: 24, gap: 8 }}>
-        <Text style={body}>没有符合条件的智能体。</Text>
+        <Text style={body}>{t("dashboard.noMatches")}</Text>
         <Button theme={theme} onPress={() => setFilter(defaultFilter)} style={{ padding: 12, backgroundColor: colors.surface2 }}>
-          <Text style={body}>清除筛选</Text>
+          <Text style={body}>{t("dashboard.clearFilters")}</Text>
         </Button>
       </View>
     );
@@ -320,10 +336,10 @@ export function DashboardScreen(screen: PluginScreenProps) {
       style={{ flex: 1, padding: compact ? 12 : 24, backgroundColor: colors.surface0, gap: 12 }}>
       {probes}
       {normal.error && <Text accessibilityRole="alert" style={[body, { color: colors.statusDanger }]}>
-        文件夹折叠设置失败：{normal.error}
+        {t("dashboard.folderError", { error: normal.error })}
       </Text>}
       <View style={[row, { minHeight: 48 }]}>
-        <Text accessibilityRole="header" style={{ flex: 1, color: colors.foreground, fontSize: fontSize?.lg ?? 16, fontWeight: "600" }}>团队看板</Text>
+        <Text accessibilityRole="header" style={{ flex: 1, color: colors.foreground, fontSize: fontSize?.lg ?? 16, fontWeight: "600" }}>{t("dashboard.title")}</Text>
         {!compact && search}
         <View style={{ flex: compact ? undefined : 1, alignItems: "flex-end" }}>{tabs}</View>
       </View>

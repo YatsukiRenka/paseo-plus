@@ -14,39 +14,39 @@
 
 ## 截图
 
-界面目前仅提供简体中文。所有截图均由离线 demo 合成样例数据渲染，不包含真实主机名或用户数据。
+界面支持英文与简体中文，并跟随 Paseo 的语言设置。所有截图均由离线 demo 合成样例数据渲染，不包含真实主机名或用户数据。
 
 **侧边栏会话树与团队看板**
 
-![侧边栏会话树与团队看板](assets/sidebar-dashboard.png)
+![侧边栏会话树与团队看板](assets/sidebar-dashboard-zh-CN.png)
 
 **侧边栏右键菜单**
 
-![侧边栏右键菜单](assets/sidebar-context-menu.png)
+![侧边栏右键菜单](assets/sidebar-context-menu-zh-CN.png)
 
 **会话用量统计**
 
-![会话用量统计](assets/usage-stats.png)
+![会话用量统计](assets/usage-stats-zh-CN.png)
 
 **代理配置文件视图**
 
-![代理配置文件视图](assets/profiles-view.png)
+![代理配置文件视图](assets/profiles-view-zh-CN.png)
 
 **模型指纹检测工作台**
 
-![模型指纹检测工作台](assets/fingerprint-workbench.png)
+![模型指纹检测工作台](assets/fingerprint-workbench-zh-CN.png)
 
 **模型指纹运行中的实时进度**
 
-![模型指纹运行中的实时进度](assets/fingerprint-running.png)
+![模型指纹运行中的实时进度](assets/fingerprint-running-zh-CN.png)
 
 **模型指纹历史记录**
 
-![模型指纹历史记录](assets/fingerprint-history.png)
+![模型指纹历史记录](assets/fingerprint-history-zh-CN.png)
 
 **模型指纹设置**
 
-![模型指纹设置](assets/fingerprint-settings.png)
+![模型指纹设置](assets/fingerprint-settings-zh-CN.png)
 
 ## 功能
 
@@ -142,7 +142,6 @@ paseo plugin update paseo-plus
 - **仅统计排序：** 指纹判定是相对于 Dubias 参考库的闭集统计排序，不是模型身份的密码学证明；参考库外的模型无法可靠识别。
 - **仅 Windows 支持 DPAPI：** 加密保存预设密钥依赖 Windows CurrentUser DPAPI；非 Windows 平台只能使用 `env:` 引用或一次性外部 API Key。
 - **输入框草稿可见性：** 输入框控件仅在打开模型菜单时挂载，Paseo 输入框 API 不会在发送前暴露草稿的 `systemPrompt` 或内置选择器选中配置。手机与窄窗口草稿需先打开菜单以初始化默认配置；内置选择器选中的配置在首条消息发送后才显示。
-- **仅简体中文界面：** 插件全部界面文案与模型指纹工作台目前仅提供简体中文。
 
 ## 开发
 

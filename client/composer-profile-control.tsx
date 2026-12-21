@@ -1,5 +1,5 @@
 import {
-  useComposer, useRpc, useSettings,
+  useComposer, useRpc, useSettings, useTranslation,
   type PluginComposer, type PluginComposerItemProps,
 } from "@getpaseo/plugin/client";
 import { Select, useToast } from "@getpaseo/plugin/client/ui";
@@ -19,6 +19,7 @@ import {
 } from "../shared/auto-profile";
 import { setLastSelectedProfileRpc } from "../shared/auto-profile-rpc";
 import { autoProfileSettings } from "../shared/settings";
+import { messages } from "./translations";
 import { useAgentProfiles } from "./use-agent-profiles";
 import { useAutoProfileState } from "./use-auto-profile-state";
 
@@ -107,6 +108,7 @@ export function ComposerProfileControl(props: PluginComposerItemProps) {
 }
 
 function HostComposerProfileControl({ hostId }: { hostId: string }) {
+  const { t } = useTranslation(messages);
   const composer = useComposer();
   const workRef = useRef<ComposerWork | null>(null);
   const work = getWork(composer, hostId, workRef.current);
@@ -192,21 +194,22 @@ function HostComposerProfileControl({ hostId }: { hostId: string }) {
   }, [isDraft, composer, active, savedId, busy, work]);
 
   const options = [
-    { value: NONE_PROFILE_ID, label: "无配置", description: "不注入配置文件的提示词" },
+    { value: NONE_PROFILE_ID, label: t("common.noProfile"), description: t("composerProfile.noProfileDescription") },
     ...(profiles.data ?? []).map((profile) => ({ value: profile.id, label: profile.name, description: profileSummary(profile) })),
   ];
   const fallback = typeof savedId === "string" && savedId !== NONE_PROFILE_ID && !active;
   if (fallback) options.push({
-    value: savedId, label: typeof savedName === "string" ? savedName : "无配置", description: "配置文件已删除",
+    value: savedId, label: typeof savedName === "string" ? savedName : t("common.noProfile"),
+    description: t("common.profileDeleted"),
   });
 
   return (
     <Select
       title={effectError
-        ? `配置文件：${effectError.message}`
+        ? t("composerProfile.titleWithMessage", { message: effectError.message })
         : !profiles.data && profiles.error
-          ? `配置文件：${profiles.error.message}`
-          : "配置文件"}
+          ? t("composerProfile.titleWithMessage", { message: profiles.error.message })
+          : t("composerProfile.title")}
       icon="UserCog"
       value={typeof savedId === "string" ? savedId : NONE_PROFILE_ID}
       options={options}
@@ -223,7 +226,7 @@ function HostComposerProfileControl({ hostId }: { hostId: string }) {
             return;
           }
           const profile = profiles.data?.find((candidate) => candidate.id === value);
-          if (!profile) throw new Error("配置文件已删除，请重新选择");
+          if (!profile) throw new Error(t("composerProfile.deletedError"));
           await applyProfile(work, profile, "manual");
           await setLastSelected({ profileId: profile.id });
           setEffectError(null);

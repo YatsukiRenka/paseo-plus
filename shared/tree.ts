@@ -78,6 +78,7 @@ export function buildTeamTree(
   agents: readonly PluginAgentSnapshot[],
   filter: TeamFilter,
   label = profileName,
+  unavailableWorkspaceLabel = "工作区不可用",
 ): ProjectNode[] {
   const projects = new Map<string, ProjectNode>();
   const byId = new Map(workspaces.map(ws => [ws.id, ws]));
@@ -117,7 +118,7 @@ export function buildTeamTree(
     if (ws) attach(ws);
   }
   for (const node of roots) {
-    const container = nodes.get(node.agent.workspaceId) ?? project(node.agent.hostId, "", "工作区不可用");
+    const container = nodes.get(node.agent.workspaceId) ?? project(node.agent.hostId, "", unavailableWorkspaceLabel);
     container.children.push(node);
   }
   function hasAgents(node: TreeNode): boolean {
@@ -139,13 +140,14 @@ export function buildHostsTree(
   agents: readonly PluginAgentSnapshot[],
   filter: TeamFilter,
   label: (agent: PluginAgentSnapshot) => string | null = profileName,
+  unavailableWorkspaceLabel = "工作区不可用",
 ): HostNode[] {
   return hosts.map(host => {
     const hostWorkspaces = workspaces.filter(ws => ws.hostId === host.serverId);
     const hostAgents = agents.filter(agent => agent.hostId === host.serverId);
     return {
       kind: "host", id: host.serverId, label: host.label, status: host.status,
-      children: buildTeamTree([], hostWorkspaces, hostAgents, filter, label),
+      children: buildTeamTree([], hostWorkspaces, hostAgents, filter, label, unavailableWorkspaceLabel),
     };
   });
 }

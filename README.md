@@ -14,39 +14,39 @@ Multi-host session tree, team dashboard, session usage analytics, auto-profile i
 
 ## Screenshots
 
-The interface is currently Simplified Chinese. All screenshots are rendered from synthetic offline demo fixtures and contain no real hostnames or user data.
+The interface supports English and Simplified Chinese, following Paseo's language setting. All screenshots are rendered from synthetic offline demo fixtures and contain no real hostnames or user data.
 
 **Sidebar session tree and team dashboard**
 
-![Sidebar session tree and team dashboard](assets/sidebar-dashboard.png)
+![Sidebar session tree and team dashboard](assets/sidebar-dashboard-en.png)
 
 **Sidebar context menu**
 
-![Sidebar context menu](assets/sidebar-context-menu.png)
+![Sidebar context menu](assets/sidebar-context-menu-en.png)
 
 **Session usage statistics**
 
-![Session usage statistics](assets/usage-stats.png)
+![Session usage statistics](assets/usage-stats-en.png)
 
 **Agent profiles view**
 
-![Agent profiles view](assets/profiles-view.png)
+![Agent profiles view](assets/profiles-view-en.png)
 
 **Model fingerprint workbench**
 
-![Model fingerprint workbench](assets/fingerprint-workbench.png)
+![Model fingerprint workbench](assets/fingerprint-workbench-en.png)
 
 **Model fingerprint running progress**
 
-![Model fingerprint running progress](assets/fingerprint-running.png)
+![Model fingerprint running progress](assets/fingerprint-running-en.png)
 
 **Model fingerprint history**
 
-![Model fingerprint history](assets/fingerprint-history.png)
+![Model fingerprint history](assets/fingerprint-history-en.png)
 
 **Model fingerprint settings**
 
-![Model fingerprint settings](assets/fingerprint-settings.png)
+![Model fingerprint settings](assets/fingerprint-settings-en.png)
 
 ## Features
 
@@ -142,7 +142,6 @@ Credentials and privacy:
 - **Statistical ranking only:** fingerprint verdicts are closed-set statistical rankings against the Dubias reference bank, not cryptographic proof of model identity. Models outside the reference bank cannot be identified reliably.
 - **Windows-only DPAPI:** encrypted preset storage uses Windows CurrentUser DPAPI. On non-Windows platforms only `env:` references or one-off external API keys are available.
 - **Composer draft visibility:** composer controls mount when the model menu is opened, and Paseo's composer API does not expose a draft's `systemPrompt` or built-in picker selection before sending. Opening the menu initializes profile defaults on mobile and compact drafts; built-in picker selections appear after the first message.
-- **Simplified Chinese UI:** all plugin interface text and the model fingerprint workbench are currently Simplified Chinese only.
 
 ## Development
 

@@ -1,4 +1,5 @@
 import { toReadings, type Readings, type UsageStats } from "../shared/usage.ts";
+import { isZhLocale, resources } from "./translations-data.ts";
 
 function compactTokens(value: number) {
   const rounded = Number(value.toPrecision(3));
@@ -7,15 +8,32 @@ function compactTokens(value: number) {
   return String(rounded);
 }
 
-function spokenTokens(total: number | null) {
-  if (total === null) return "未知";
-  if (total < 10_000) return `${total} token`;
-  return `${Number((total / 10_000).toPrecision(3))}万 token`;
+function copy(locale: string) {
+  return isZhLocale(locale) ? resources["zh-CN"] : resources.en;
 }
 
-export function formatUsage(r: Readings) {
+function fill(template: string, values: Record<string, string | number>) {
+  return template.replace(/{{-?\s*([^},\s]+)[^}]*}}/g, (_, name: string) => String(values[name]));
+}
+
+function spokenTokens(total: number | null, locale: string) {
+  const { usage } = copy(locale);
+  if (total === null) return usage.unknown;
+  if (total < 10_000) return fill(usage.spokenTokensUnder, { total });
+  const value = isZhLocale(locale)
+    ? Number((total / 10_000).toPrecision(3))
+    : total >= 1_000_000
+      ? `${Number((total / 1_000_000).toPrecision(3))}M`
+      : `${Number((total / 1_000).toPrecision(3))}K`;
+  return fill(usage.spokenTokensLarge, { value });
+}
+
+export function formatUsage(r: Readings, locale = "zh-CN") {
+  const { usage } = copy(locale);
   const { turns, steps, tps, total, cacheHitPct, estimated } = r;
-  const turnsSteps = turns === null && steps === null ? "—" : `${turns ?? "—"}轮 ${steps ?? "—"}步`;
+  const turnsSteps = turns === null && steps === null
+    ? "—"
+    : fill(usage.turnsSteps, { turns: turns ?? "—", steps: steps ?? "—" });
   const rate = tps?.toFixed(tps < 10 ? 1 : 0);
   const prefix = estimated ? "≈" : "";
   const speed = rate === undefined ? "—" : `${prefix}${rate} t/s`;
@@ -25,12 +43,16 @@ export function formatUsage(r: Readings) {
     const percent = cacheHitPct === 100 ? 100 : Math.min(99, Math.round(cacheHitPct));
     cache = `${percent}%`;
   }
-  const spokenRate = estimated ? "输出每秒约" : "输出每秒";
+  const rateLabel = rate === undefined
+    ? usage.rateUnknown
+    : fill(estimated ? usage.rateEstimated : usage.rateExact, { rate });
   const label = [
-    `轮次${turns ?? "未知"}`, `步数${steps ?? "未知"}`,
-    rate === undefined ? "输出速率未知" : `${spokenRate}${rate} token`,
-    `累计${spokenTokens(total)}`, `缓存命中${cacheHitPct === null ? "未知" : cache}`,
-  ].join("，");
+    fill(usage.turnsLabel, { value: turns ?? usage.unknown }),
+    fill(usage.stepsLabel, { value: steps ?? usage.unknown }),
+    rateLabel,
+    fill(usage.totalLabel, { value: spokenTokens(total, locale) }),
+    fill(usage.cacheHitLabel, { value: cacheHitPct === null ? usage.unknown : cache }),
+  ].join(usage.labelSeparator);
   return { turnsSteps, speed, tokens, cache, label };
 }
 
@@ -42,45 +64,51 @@ export type UsageSection = {
 
 const integer = new Intl.NumberFormat("en-US");
 
-function duration(ms: number) {
-  if (ms > 0 && ms < 1) return "<1毫秒";
-  if (ms < 1000) return `${Math.round(ms)}毫秒`;
+function duration(ms: number, locale: string) {
+  const { usageDetail } = copy(locale);
+  const { duration: d } = usageDetail;
+  if (ms > 0 && ms < 1) return d.lessThanMillisecond;
+  if (ms < 1000) return fill(d.milliseconds, { ms: Math.round(ms) });
   const seconds = Math.round(ms) / 1000;
-  if (seconds < 60) return `${seconds}秒`;
+  if (seconds < 60) return fill(d.seconds, { seconds });
   const whole = Math.round(seconds);
   const hours = Math.floor(whole / 3600);
   const minutes = Math.floor(whole / 60) % 60;
-  return `${hours ? `${hours}小时` : ""}${minutes}分${whole % 60}秒`;
+  const sec = whole % 60;
+  return hours
+    ? fill(d.hoursMinutesSeconds, { hours, minutes, seconds: sec })
+    : fill(d.minutesSeconds, { minutes, seconds: sec });
 }
 
-function activitySection(stats: UsageStats, r: Readings): UsageSection | null {
+function activitySection(stats: UsageStats, r: Readings, locale: string): UsageSection | null {
+  const { usageDetail: d } = copy(locale);
   const { turns, steps, modelMs, toolMs, ttftMs, timing, ttftScope } = stats;
   const counts = [];
-  if (turns !== null) counts.push(`${integer.format(turns)}轮`);
-  if (steps !== null) counts.push(`${integer.format(steps)}步`);
+  if (turns !== null) counts.push(fill(d.turnsCount, { value: integer.format(turns) }));
+  if (steps !== null) counts.push(fill(d.stepsCount, { value: integer.format(steps) }));
   const rows: UsageSection["rows"] = [];
   const prefix = stats.estimated ? "≈" : "";
   if (modelMs != null) {
-    rows.push({ label: "模型用时", value: prefix + duration(modelMs) });
+    rows.push({ label: d.modelTime, value: prefix + duration(modelMs, locale) });
   } else if (timing === "turn" && stats.durationMs > 0) {
-    rows.push({ label: "轮次用时（含工具）", value: prefix + duration(stats.durationMs) });
+    rows.push({ label: d.turnTime, value: prefix + duration(stats.durationMs, locale) });
   }
   if (toolMs != null) {
-    rows.push({ label: "工具用时", value: (stats.toolEstimated ? "≈" : "") + duration(toolMs) });
+    rows.push({ label: d.toolTime, value: (stats.toolEstimated ? "≈" : "") + duration(toolMs, locale) });
   }
   if (ttftMs != null) {
-    const scope = ttftScope === "turn" ? "（每轮）" : ttftScope === "step" ? "（每步）" : "";
-    rows.push({ label: `首 Token 平均${scope}`, value: duration(ttftMs) });
+    const scope = ttftScope === "turn" ? d.ttftPerTurn : ttftScope === "step" ? d.ttftPerStep : "";
+    rows.push({ label: fill(d.ttftWithScope, { scope }), value: duration(ttftMs, locale) });
   }
   if (r.tps !== null) {
-    const label = timing === "decode" ? "解码速度" : timing === "turn" ? "轮均输出速度" : "平均输出速度";
-    rows.push({ label, value: formatUsage(r).speed });
+    const label = timing === "decode" ? d.decodeSpeed : timing === "turn" ? d.turnOutputSpeed : d.avgOutputSpeed;
+    rows.push({ label, value: formatUsage(r, locale).speed });
     if (stats.output !== null && stats.timedOutput < stats.output) {
-      rows.push({ label: "计时输出", value: `${integer.format(stats.timedOutput)} / ${integer.format(stats.output)}` });
+      rows.push({ label: d.timedOutput, value: `${integer.format(stats.timedOutput)} / ${integer.format(stats.output)}` });
     }
   }
   if (!counts.length && !rows.length) return null;
-  return { title: "会话统计", headline: counts.join(" "), rows };
+  return { title: d.activityTitle, headline: counts.join(d.countSeparator), rows };
 }
 
 function hitRate(percent: number) {
@@ -90,21 +118,25 @@ function hitRate(percent: number) {
   return `${rounded}%`;
 }
 
-function tokenSection(stats: UsageStats, r: Readings): UsageSection | null {
+function tokenSection(stats: UsageStats, r: Readings, locale: string): UsageSection | null {
+  const { usageDetail: d } = copy(locale);
   const { input, uncached, cached, cacheWrite, output } = stats;
   if (input === null || output === null) return null;
   const rows: UsageSection["rows"] = [];
-  if (r.cacheHitPct !== null) rows.push({ label: "缓存命中率", value: hitRate(r.cacheHitPct) });
-  rows.push({ label: "输入总量", value: integer.format(input) });
-  if (uncached != null) rows.push({ label: "未缓存输入", value: integer.format(uncached) });
-  if (cached !== null) rows.push({ label: "缓存读取", value: integer.format(cached) });
-  if (cacheWrite) rows.push({ label: "缓存写入", value: integer.format(cacheWrite) });
-  rows.push({ label: "输出", value: integer.format(output) });
-  return { title: "Token 用量", headline: `${integer.format(input + output)} tokens`, rows };
+  if (r.cacheHitPct !== null) rows.push({ label: d.cacheHitRate, value: hitRate(r.cacheHitPct) });
+  rows.push({ label: d.inputTotal, value: integer.format(input) });
+  if (uncached != null) rows.push({ label: d.uncachedInput, value: integer.format(uncached) });
+  if (cached !== null) rows.push({ label: d.cacheRead, value: integer.format(cached) });
+  if (cacheWrite) rows.push({ label: d.cacheWrite, value: integer.format(cacheWrite) });
+  rows.push({ label: d.output, value: integer.format(output) });
+  return { title: d.tokenTitle, headline: `${integer.format(input + output)} tokens`, rows };
 }
 
-export function usageDetails(stats: UsageStats | null) {
+export function usageDetails(stats: UsageStats | null, locale = "zh-CN") {
   if (!stats) return { activity: null, usage: null };
   const readings = toReadings(stats);
-  return { activity: activitySection(stats, readings), usage: tokenSection(stats, readings) };
+  return {
+    activity: activitySection(stats, readings, locale),
+    usage: tokenSection(stats, readings, locale),
+  };
 }

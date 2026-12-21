@@ -1,10 +1,11 @@
-import { useHosts, type PluginScreenProps } from "@getpaseo/plugin/client";
+import { useHosts, useTranslation, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View, type PressableProps } from "react-native";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "../shared/types";
 import { agentStatus, defaultFilter } from "./status";
 import { StatusGlyph, type StatusValue } from "./status-glyph";
+import { messages } from "./translations";
 import { UsageDetail } from "./usage-detail";
 import { usageDetails } from "./usage-format";
 import { useTeamData } from "./use-team-data";
@@ -51,6 +52,7 @@ type DetailProps = {
 export function AgentDetail({ screen, agent, profile, agents, workspace, usage, usageHint, select }: DetailProps) {
   const { theme, host, navigation } = screen;
   const { colors, fontSize } = theme;
+  const { t, locale } = useTranslation(messages);
   const parent = agents.find(item => item.id === agent.parentAgentId && item.hostId === agent.hostId);
   const body = { color: colors.foreground, fontSize: fontSize?.base ?? 14 };
   const caption = { color: colors.foregroundMuted, fontSize: fontSize?.sm ?? 12 };
@@ -65,23 +67,23 @@ export function AgentDetail({ screen, agent, profile, agents, workspace, usage, 
     <ScrollView contentContainerStyle={{ padding: 16, gap: 16 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
         <Text selectable style={{ flex: 1, color: colors.foreground, fontSize: fontSize?.lg ?? 16, fontWeight: "600" }}>
-          {agent.title || "未命名"}
+          {agent.title || t("common.untitled")}
         </Text>
-        <Status theme={theme} value={agentStatus(agent, colors)} />
+        <Status theme={theme} value={agentStatus(agent, colors, locale)} />
       </View>
       <View style={{ borderTopWidth: 1, borderColor: colors.border, paddingTop: 12 }}>
-        {field("工作区", workspace?.name || agent.workspaceId)}
-        {workspace?.branch && field("分支", <Text selectable style={{ color: colors.foreground, fontSize: fontSize?.code ?? 13, fontFamily: "monospace" }}>
-          {workspace.branch}{workspace.kind === "worktree" ? " · 工作树" : ""}
+        {field(t("detail.workspace"), workspace?.name || agent.workspaceId)}
+        {workspace?.branch && field(t("detail.branch"), <Text selectable style={{ color: colors.foreground, fontSize: fontSize?.code ?? 13, fontFamily: "monospace" }}>
+          {workspace.branch}{workspace.kind === "worktree" ? t("detail.worktreeSuffix") : ""}
         </Text>)}
-        {field("配置", profile ?? "未标记")}
-        {field("提供商", agent.provider)}
-        {field("模型", agent.model || "—")}
-        {agent.currentModeId && field("模式", agent.currentModeId)}
-        {agent.thinkingOptionId && field("思考强度", agent.thinkingOptionId)}
-        {parent && field("父级", <Button theme={theme} onPress={() => select(parent.id, parent.hostId)}
+        {field(t("detail.profile"), profile ?? t("common.unlabeled"))}
+        {field(t("detail.provider"), agent.provider)}
+        {field(t("detail.model"), agent.model || "—")}
+        {agent.currentModeId && field(t("detail.mode"), agent.currentModeId)}
+        {agent.thinkingOptionId && field(t("detail.thinking"), agent.thinkingOptionId)}
+        {parent && field(t("detail.parent"), <Button theme={theme} onPress={() => select(parent.id, parent.hostId)}
           style={{ flexDirection: "row", alignItems: "center", minHeight: 36 }}>
-          <Text style={[body, { flexShrink: 1 }]}>{parent.title || "未命名"}</Text>
+          <Text style={[body, { flexShrink: 1 }]}>{parent.title || t("common.untitled")}</Text>
           <Icon name="ChevronRight" size={16} color={colors.foregroundMuted} />
         </Button>)}
       </View>
@@ -89,24 +91,25 @@ export function AgentDetail({ screen, agent, profile, agents, workspace, usage, 
         <Button theme={theme} disabled={!navigation} style={[action, { backgroundColor: colors.accent }]}
           onPress={() => navigation?.openAgent({ agentId: agent.id, serverId: agent.hostId })}>
           <Icon name="ExternalLink" size={16} color={colors.accentForeground} />
-          <Text style={[body, { color: colors.accentForeground }]}>打开会话</Text>
+          <Text style={[body, { color: colors.accentForeground }]}>{t("common.openSession")}</Text>
         </Button>
         <Button theme={theme} disabled={!navigation} style={[action, { borderWidth: 1, borderColor: colors.border }]}
           onPress={() => navigation?.openWorkspace({ workspaceId: agent.workspaceId, serverId: agent.hostId })}>
           <Icon name="FolderOpen" size={16} color={colors.foreground} />
-          <Text style={body}>打开工作区</Text>
+          <Text style={body}>{t("common.openWorkspace")}</Text>
         </Button>
       </View>
-      {!navigation && <Text style={caption}>当前版本不支持跳转</Text>}
+      {!navigation && <Text style={caption}>{t("common.navigationUnsupported")}</Text>}
       {usageHint ? <Text style={caption}>{usageHint}</Text>
         : <UsageDetail theme={theme} loading={usage.loading} error={usage.error}
-          details={usageDetails(usage.results.get(agent.id)?.stats ?? null)} />}
+          details={usageDetails(usage.results.get(agent.id)?.stats ?? null, locale)} />}
     </ScrollView>
   );
 }
 
 export function DetailScreen(screen: PluginScreenProps) {
   const { theme, host, params, openScreen } = screen;
+  const { t } = useTranslation(messages);
   // Detail params carry their own host: another host's session still opens with its serverId.
   const targetHost = params.hostId || host.id;
   const configured = useHosts().find(item => item.serverId === targetHost);
@@ -124,13 +127,13 @@ export function DetailScreen(screen: PluginScreenProps) {
       <Button theme={theme} onPress={() => openScreen({ screenId: "dashboard" })}
         style={{ flexDirection: "row", alignItems: "center", alignSelf: "flex-start", minHeight: 44, gap: 4 }}>
         <Icon name="ArrowLeft" size={16} color={theme.colors.foreground} />
-        <Text style={text}>返回团队看板</Text>
+        <Text style={text}>{t("common.backToTeamDashboard")}</Text>
       </Button>
       <View style={{ flex: 1, backgroundColor: theme.colors.surface1, borderColor: theme.colors.border, borderWidth: 1, borderRadius: 12 }}>
-        {loading || !agent ? <Text style={[text, { padding: 16 }]}>{loading ? "正在加载…" : "此智能体已不可用。"}</Text> : (
+        {loading || !agent ? <Text style={[text, { padding: 16 }]}>{loading ? t("common.loading") : t("detail.agentUnavailable")}</Text> : (
           <AgentDetail screen={screen} agent={agent} profile={label(agent)} agents={agents}
             workspace={workspaces.find(ws => ws.id === agent.workspaceId && ws.hostId === agent.hostId)}
-            usage={usage} usageHint={targetHost === host.id ? undefined : "此会话属于其他主机，切换主机后查看用量。"}
+            usage={usage} usageHint={targetHost === host.id ? undefined : t("common.otherHostUsageHint")}
             select={(agentId, hostId) => openScreen({ screenId: "detail", params: { agentId, hostId: hostId ?? targetHost } })} />
         )}
       </View>

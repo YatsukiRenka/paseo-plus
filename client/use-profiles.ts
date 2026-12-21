@@ -36,7 +36,7 @@ export function useProfiles() {
     return () => {
       active = false;
       unsubscribe();
-      void observation.release().catch((error: unknown) => console.error("释放配置订阅失败", error));
+      void observation.release().catch((error: unknown) => console.error("Failed to release config subscription", error));
     };
   }, [paseo, attempt]);
 

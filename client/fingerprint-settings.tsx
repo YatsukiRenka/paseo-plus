@@ -1,4 +1,4 @@
-import { useRpc, useSettings, type PluginScreenProps } from "@getpaseo/plugin/client";
+import { useRpc, useSettings, useTranslation, type PluginScreenProps } from "@getpaseo/plugin/client";
 import {
   Icon,
   Modal,
@@ -20,6 +20,7 @@ import { parseTargetKey, targetKey } from "../shared/fingerprint-target";
 import { fingerprintSettings, type FingerprintSettings } from "../shared/settings";
 import { Button } from "./agent-detail";
 import { TextField } from "./fingerprint-targets";
+import { messages, type Translate } from "./translations";
 import {
   errorMessage,
   formatDate,
@@ -28,15 +29,16 @@ import {
 
 type Theme = PluginScreenProps["theme"];
 
-function Failure({ theme, title, detail, actions }: {
+function Failure({ theme, t, title, detail, actions }: {
   theme: Theme;
+  t: Translate;
   title: string;
   detail: string;
   actions: ReactNode;
 }) {
   const { colors, fontSize } = theme;
   return (
-    <SettingsSection title="模型指纹" info="主机级设置；用于计算模型指纹分布与校准概率。">
+    <SettingsSection title={t("fingerprint.settings.sectionTitle")} info={t("fingerprint.settings.sectionInfo")}>
       <SettingsCard>
         <View style={{ padding: 12, gap: 8 }}>
           <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: fontSize?.base ?? 14 }}>
@@ -63,23 +65,23 @@ function Action({ theme, label, onPress }: { theme: Theme; label: string; onPres
   );
 }
 
-const ALERT_VERDICTS: { code: "same_family_downgrade" | "cross_family_substitution" | "not_model"; label: string }[] = [
-  { code: "same_family_downgrade", label: "同家族疑似降级时告警" },
-  { code: "cross_family_substitution", label: "跨家族疑似替换时告警" },
-  { code: "not_model", label: "非模型输出时告警" },
+const ALERT_VERDICTS: { code: "same_family_downgrade" | "cross_family_substitution" | "not_model"; labelKey: "fingerprint.settings.alertSameFamily" | "fingerprint.settings.alertCrossFamily" | "fingerprint.settings.alertNotModel" }[] = [
+  { code: "same_family_downgrade", labelKey: "fingerprint.settings.alertSameFamily" },
+  { code: "cross_family_substitution", labelKey: "fingerprint.settings.alertCrossFamily" },
+  { code: "not_model", labelKey: "fingerprint.settings.alertNotModel" },
 ];
 
-function bankStateLabel(state: BankStatus["state"]): string {
-  if (state === "ready") return "就绪";
-  if (state === "loading") return "加载中";
-  if (state === "unloaded") return "未加载";
-  return "出错";
+function bankStateLabel(state: BankStatus["state"], t: Translate): string {
+  if (state === "ready") return t("fingerprint.settings.bankState.ready");
+  if (state === "loading") return t("fingerprint.settings.bankState.loading");
+  if (state === "unloaded") return t("fingerprint.settings.bankState.unloaded");
+  return t("fingerprint.settings.bankState.error");
 }
 
-function bankSourceLabel(source: BankStatus["sourceKind"]): string {
-  if (source === "remote") return "在线";
-  if (source === "cache") return "缓存";
-  if (source === "offline_dir") return "离线目录";
+function bankSourceLabel(source: BankStatus["sourceKind"], t: Translate): string {
+  if (source === "remote") return t("fingerprint.settings.bankSource.remote");
+  if (source === "cache") return t("fingerprint.settings.bankSource.cache");
+  if (source === "offline_dir") return t("fingerprint.settings.bankSource.offlineDir");
   return "—";
 }
 
@@ -89,6 +91,7 @@ export function FingerprintSettings({ theme, compact, status, targets }: {
   status: StatusEvent | null;
   targets?: TargetsResult;
 }) {
+  const { t } = useTranslation(messages);
   const { colors, fontSize } = theme;
   const base = fontSize?.base ?? 14;
   const small = fontSize?.sm ?? 12;
@@ -116,17 +119,17 @@ export function FingerprintSettings({ theme, compact, status, targets }: {
     if (checkingDir) return;
     const dir = dirInput.trim();
     if (!dir) {
-      setDirFeedback({ ok: false, text: "请填写离线目录" });
+      setDirFeedback({ ok: false, text: t("fingerprint.settings.dirRequired") });
       return;
     }
     setCheckingDir(true);
     setDirFeedback(null);
     try {
       const result = await checkDirRpc({ dir });
-      if (result.ok) setDirFeedback({ ok: true, text: "目录有效，已检测到参考库文件。" });
-      else setDirFeedback({ ok: false, text: `目录缺少必需文件：${result.missing.join("、")}` });
+      if (result.ok) setDirFeedback({ ok: true, text: t("fingerprint.settings.dirValid") });
+      else setDirFeedback({ ok: false, text: t("fingerprint.settings.dirMissing", { missing: result.missing.join(t("fingerprint.settings.listSeparator")) }) });
     } catch (error) {
-      setDirFeedback({ ok: false, text: `目录检查失败：${errorMessage(error)}` });
+      setDirFeedback({ ok: false, text: t("fingerprint.settings.dirCheckFailed", { error: errorMessage(error) }) });
     } finally {
       setCheckingDir(false);
     }
@@ -145,14 +148,14 @@ export function FingerprintSettings({ theme, compact, status, targets }: {
     }
   }
 
-  const sectionInfo = "主机级设置；用于计算模型指纹分布与校准概率。";
+  const sectionInfo = t("fingerprint.settings.sectionInfo");
   let content: ReactNode;
   if (settings.status === "loading") {
     content = (
-      <SettingsSection title="模型指纹" info={sectionInfo}>
+      <SettingsSection title={t("fingerprint.settings.sectionTitle")} info={sectionInfo}>
         <SettingsCard>
           <View style={{ padding: 12 }}>
-            <Text style={{ color: colors.foregroundMuted, fontSize: base }}>正在读取模型指纹设置…</Text>
+            <Text style={{ color: colors.foregroundMuted, fontSize: base }}>{t("fingerprint.settings.loading")}</Text>
           </View>
         </SettingsCard>
       </SettingsSection>
@@ -161,21 +164,23 @@ export function FingerprintSettings({ theme, compact, status, targets }: {
     content = (
       <Failure
         theme={theme}
-        title="无法读取模型指纹设置。"
+        t={t}
+        title={t("fingerprint.settings.loadErrorTitle")}
         detail={settings.error}
-        actions={<Action theme={theme} label="重新读取" onPress={() => { void settings.reload(); }} />}
+        actions={<Action theme={theme} label={t("common.reload")} onPress={() => { void settings.reload(); }} />}
       />
     );
   } else if (settings.status === "invalid") {
     content = (
       <Failure
         theme={theme}
-        title="已保存的模型指纹设置无法解析。"
-        detail={`${settings.error} 原始数据仍保留。`}
+        t={t}
+        title={t("fingerprint.settings.parseErrorTitle")}
+        detail={t("common.rawDataPreserved", { error: settings.error })}
         actions={
           <>
-            <Action theme={theme} label="恢复默认设置" onPress={() => { void settings.reset(); }} />
-            <Action theme={theme} label="重新读取" onPress={() => { void settings.reload(); }} />
+            <Action theme={theme} label={t("common.resetDefaults")} onPress={() => { void settings.reset(); }} />
+            <Action theme={theme} label={t("common.reload")} onPress={() => { void settings.reload(); }} />
           </>
         }
       />
@@ -187,10 +192,14 @@ export function FingerprintSettings({ theme, compact, status, targets }: {
     const schedulerTargets = scheduler?.targets ?? [];
     const refreshingNow = refreshing || !!bank?.refreshing;
     const bankStatusLine = bank
-      ? `${bankStateLabel(bank.state)} · 来源：${bankSourceLabel(bank.sourceKind)} · 构建：${formatDate(bank.builtAt)}`
-      : "正在读取参考库状态…";
-    const bankHint = bank ? `缓存更新：${formatDateTime(bank.cacheUpdatedAt)}` : undefined;
-    const bankError = bank?.state === "error" ? bank.error ?? "参考库不可用" : refreshError;
+      ? t("fingerprint.settings.bankStatusLine", {
+          state: bankStateLabel(bank.state, t),
+          source: bankSourceLabel(bank.sourceKind, t),
+          built: formatDate(bank.builtAt),
+        })
+      : t("fingerprint.settings.loadingBankStatus");
+    const bankHint = bank ? t("fingerprint.settings.cacheUpdated", { time: formatDateTime(bank.cacheUpdatedAt) }) : undefined;
+    const bankError = bank?.state === "error" ? bank.error ?? t("fingerprint.settings.bankUnavailable") : refreshError;
 
     function targetLabelFor(key: string): string | null {
       const parsed = parseTargetKey(key);
@@ -262,27 +271,27 @@ export function FingerprintSettings({ theme, compact, status, targets }: {
 
     content = (
       <>
-        <SettingsSection title="参考库" info={sectionInfo}>
+        <SettingsSection title={t("fingerprint.settings.bankSectionTitle")} info={sectionInfo}>
           <SettingsCard>
             <SettingsSelect
               testID="fingerprint-settings-mode"
-              label="加载模式"
+              label={t("fingerprint.settings.loadMode")}
               value={values.bankMode}
               options={[
-                { value: "online", label: "在线（自动回退）" },
-                { value: "offline", label: "离线目录" },
+                { value: "online", label: t("fingerprint.settings.onlineAuto") },
+                { value: "offline", label: t("fingerprint.settings.offlineDir") },
               ]}
               disabled={saving}
               onValueChange={value => update({ bankMode: value as FingerprintSettings["bankMode"] })}
             />
-            <SettingsRow label="离线目录">
+            <SettingsRow label={t("fingerprint.settings.offlineDir")}>
               <View style={{ width: compact ? 200 : 380, maxWidth: "100%", gap: 8 }}>
                 <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: 8 }}>
                   <TextField
                     theme={theme}
                     compact={compact}
                     testID="fingerprint-settings-offline-dir"
-                    accessibilityLabel="离线目录"
+                    accessibilityLabel={t("fingerprint.settings.offlineDir")}
                     value={dirInput}
                     onChangeText={text => { setDirInput(text); setDirFeedback(null); }}
                     onBlur={() => {
@@ -305,7 +314,7 @@ export function FingerprintSettings({ theme, compact, status, targets }: {
                       borderRadius: 8, backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border,
                     }}
                   >
-                    <Text style={{ color: colors.foreground, fontSize: small }}>{checkingDir ? "检查中…" : "检查目录"}</Text>
+                    <Text style={{ color: colors.foreground, fontSize: small }}>{checkingDir ? t("fingerprint.settings.checkingDir") : t("fingerprint.settings.checkDir")}</Text>
                   </Button>
                 </View>
                 {dirFeedback ? (
@@ -320,14 +329,14 @@ export function FingerprintSettings({ theme, compact, status, targets }: {
             </SettingsRow>
             <SettingsSwitch
               testID="fingerprint-settings-auto-update"
-              label="自动更新参考库"
-              hint="每日检查更新（关闭后仅使用本地缓存）"
+              label={t("fingerprint.settings.autoUpdateBank")}
+              hint={t("fingerprint.settings.autoUpdateBankHint")}
               value={values.bankAutoUpdate}
               disabled={saving}
               onValueChange={value => update({ bankAutoUpdate: value })}
             />
             <SettingsRow
-              label="当前状态"
+              label={t("fingerprint.settings.currentStatus")}
               hint={bankHint ? `${bankStatusLine}\n${bankHint}` : bankStatusLine}
               error={bankError}
             >
@@ -343,43 +352,43 @@ export function FingerprintSettings({ theme, compact, status, targets }: {
                 }}
               >
                 {refreshingNow ? <ActivityIndicator size="small" color={colors.foreground} /> : <Icon name="RefreshCw" size={14} color={colors.foreground} />}
-                <Text style={{ color: colors.foreground, fontSize: small }}>立即刷新</Text>
+                <Text style={{ color: colors.foreground, fontSize: small }}>{t("fingerprint.run.refreshNow")}</Text>
               </Button>
             </SettingsRow>
           </SettingsCard>
         </SettingsSection>
 
-        <SettingsSection title="定时体检" info="按周期串行执行标准 3 轮默认思考检测；开启后立即执行一次。">
+        <SettingsSection title={t("fingerprint.settings.scheduleTitle")} info={t("fingerprint.settings.scheduleInfo")}>
           <SettingsCard>
             <SettingsSwitch
               testID="fingerprint-settings-schedule-enabled"
-              label="启用定时体检"
-              hint="开启后立即对已选到期目标执行一次检测。"
+              label={t("fingerprint.settings.scheduleEnabled")}
+              hint={t("fingerprint.settings.scheduleEnabledHint")}
               value={values.scheduleEnabled}
               disabled={saving}
               onValueChange={value => update({ scheduleEnabled: value })}
             />
             <SettingsSelect
               testID="fingerprint-settings-schedule-interval"
-              label="检测周期"
+              label={t("fingerprint.settings.interval")}
               value={String(values.scheduleIntervalHours)}
               options={[
-                { value: "6", label: "每 6 小时" },
-                { value: "12", label: "每 12 小时" },
-                { value: "24", label: "每 24 小时" },
+                { value: "6", label: t("fingerprint.settings.every6") },
+                { value: "12", label: t("fingerprint.settings.every12") },
+                { value: "24", label: t("fingerprint.settings.every24") },
               ]}
               disabled={saving}
               onValueChange={value => update({ scheduleIntervalHours: Number(value) as 6 | 12 | 24 })}
             />
             <SettingsRow
-              label="体检目标"
-              hint={`已选 ${knownKeys.length} 项（可多选 Paseo 模型 / 配置文件 / 外部预设）`}
+              label={t("fingerprint.settings.scheduleTargets")}
+              hint={t("fingerprint.settings.selectedCount", { count: knownKeys.length })}
             >
               <Button
                 theme={theme}
                 testID="fingerprint-settings-add-target"
                 accessibilityRole="button"
-                accessibilityLabel="添加目标"
+                accessibilityLabel={t("fingerprint.settings.addTargetAria")}
                 disabled={saving}
                 onPress={() => setTargetModalOpen(true)}
                 style={{
@@ -388,7 +397,7 @@ export function FingerprintSettings({ theme, compact, status, targets }: {
                 }}
               >
                 <Icon name="Plus" size={14} color={colors.foreground} />
-                <Text style={{ color: colors.foreground, fontSize: small }}>添加目标</Text>
+                <Text style={{ color: colors.foreground, fontSize: small }}>{t("fingerprint.settings.addTarget")}</Text>
               </Button>
             </SettingsRow>
             <View style={{ paddingHorizontal: 12, paddingBottom: 12, gap: 8 }}>
@@ -402,7 +411,7 @@ export function FingerprintSettings({ theme, compact, status, targets }: {
                         theme={theme}
                         testID={`fingerprint-settings-target-${key}`}
                         accessibilityRole="button"
-                        accessibilityLabel={`移除体检目标 ${label}`}
+                        accessibilityLabel={t("fingerprint.settings.removeTargetAria", { label })}
                         disabled={saving}
                         onPress={() => removeScheduleTarget(key)}
                         style={{
@@ -424,13 +433,13 @@ export function FingerprintSettings({ theme, compact, status, targets }: {
                   <View key={key} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                     <Icon name="TriangleAlert" size={16} color={colors.statusWarning} />
                     <Text style={{ flex: 1, minWidth: 140, color: colors.statusWarning, fontSize: small }}>
-                      {`已删除目标 ${label} · 目标已缺失`}
+                      {t("fingerprint.settings.missingTarget", { label })}
                     </Text>
                     <Button
                       theme={theme}
                       testID={`fingerprint-settings-remove-missing-${key}`}
                       accessibilityRole="button"
-                      accessibilityLabel={`移除缺失目标 ${label}`}
+                      accessibilityLabel={t("fingerprint.settings.removeMissingAria", { label })}
                       disabled={saving}
                       onPress={() => removeScheduleTarget(key)}
                       style={{
@@ -438,27 +447,27 @@ export function FingerprintSettings({ theme, compact, status, targets }: {
                         backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border,
                       }}
                     >
-                      <Text style={{ color: colors.foreground, fontSize: small }}>移除</Text>
+                      <Text style={{ color: colors.foreground, fontSize: small }}>{t("fingerprint.settings.remove")}</Text>
                     </Button>
                   </View>
                 );
               })}
             </View>
             <SettingsRow
-              label="调度状态"
+              label={t("fingerprint.settings.schedulerStatus")}
               hint={scheduler
-                ? `${scheduler.running ? "运行中" : "空闲"}${scheduler.nextDueAt ? ` · 下次检测：${formatDateTime(scheduler.nextDueAt)}` : ""}${scheduler.waitingForHost ? "\n等待主机连接以执行 Paseo 目标" : ""}`
+                ? `${scheduler.running ? t("fingerprint.settings.schedulerRunning") : t("fingerprint.settings.schedulerIdle")}${scheduler.nextDueAt ? t("fingerprint.settings.schedulerNextDue", { time: formatDateTime(scheduler.nextDueAt) }) : ""}${scheduler.waitingForHost ? t("fingerprint.settings.schedulerWaitingHost") : ""}`
                 : "—"}
             />
           </SettingsCard>
         </SettingsSection>
 
-        <SettingsSection title="异常告警" info="仅定时体检触发系统通知与侧栏未读角标；手动检测不告警。">
+        <SettingsSection title={t("fingerprint.settings.alertsTitle")} info={t("fingerprint.settings.alertsInfo")}>
           <SettingsCard>
             <SettingsSwitch
               testID="fingerprint-settings-alerts-muted"
-              label="静音系统通知"
-              hint="开启后不再弹出系统通知，侧栏未读角标仍照常计数。"
+              label={t("fingerprint.settings.muteNotifications")}
+              hint={t("fingerprint.settings.muteNotificationsHint")}
               value={values.alertsMuted}
               disabled={saving}
               onValueChange={value => update({ alertsMuted: value })}
@@ -469,7 +478,7 @@ export function FingerprintSettings({ theme, compact, status, targets }: {
                 <SettingsSwitch
                   key={item.code}
                   testID={`fingerprint-settings-alert-${item.code}`}
-                  label={item.label}
+                  label={t(item.labelKey)}
                   value={enabled}
                   disabled={saving}
                   onValueChange={value => {
@@ -486,26 +495,26 @@ export function FingerprintSettings({ theme, compact, status, targets }: {
         {saveError ? (
           <View style={{ paddingHorizontal: 12, paddingTop: 8, gap: 8 }}>
             <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: small }}>{saveError}</Text>
-            <Action theme={theme} label="重新读取" onPress={() => { void settings.reload(); }} />
+            <Action theme={theme} label={t("common.reload")} onPress={() => { void settings.reload(); }} />
           </View>
         ) : saving ? (
           <View style={{ paddingHorizontal: 12, paddingTop: 8 }}>
-            <Text style={{ color: colors.foregroundMuted, fontSize: small }}>正在保存…</Text>
+            <Text style={{ color: colors.foregroundMuted, fontSize: small }}>{t("common.saving")}</Text>
           </View>
         ) : null}
         {targetModalOpen ? (
-          <Modal title="添加体检目标" open onOpenChange={open => { if (!open) setTargetModalOpen(false); }}>
+          <Modal title={t("fingerprint.settings.addTargetModal")} open onOpenChange={open => { if (!open) setTargetModalOpen(false); }}>
             <Modal.Content contentContainerStyle={{ padding: 16, gap: 8 }} style={{ flexShrink: 1, minHeight: 0 }}>
               <ScrollView style={{ maxHeight: 400 }} contentContainerStyle={{ gap: 4 }}>
                 {availableTargets.length === 0 ? (
-                  <Text style={{ color: colors.foregroundMuted, fontSize: base }}>暂无可添加的目标。</Text>
+                  <Text style={{ color: colors.foregroundMuted, fontSize: base }}>{t("fingerprint.settings.noAvailableTargets")}</Text>
                 ) : availableTargets.map(item => (
                   <Button
                     key={item.key}
                     theme={theme}
                     testID={`fingerprint-settings-target-option-${item.key}`}
                     accessibilityRole="button"
-                    accessibilityLabel={`添加 ${item.label}`}
+                    accessibilityLabel={t("fingerprint.settings.addTargetOptionAria", { label: item.label })}
                     onPress={() => addScheduleTarget(item.key)}
                     style={{
                       minHeight: compact ? 44 : 36, paddingHorizontal: 12, justifyContent: "center",

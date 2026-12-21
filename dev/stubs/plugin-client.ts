@@ -3,6 +3,117 @@ import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, RpcInput, SettingsDe
 import type { PluginComposer } from '@getpaseo/plugin/client';
 import { inferProfilesRpc } from '../../shared/infer-rpc';
 import { usageRpc } from '../../shared/usage-rpc';
+
+type TranslationResource = { readonly [key: string]: string | TranslationResource };
+type TranslationOptions = { readonly count?: number; readonly [name: string]: unknown };
+interface PluginMessageValue { readonly __paseoPluginMessage: true }
+interface TranslationDefinition {
+  readonly resources: Readonly<Record<string, TranslationResource>> & { readonly en: TranslationResource };
+}
+interface TranslationMessages {
+  message(key: string, ...args: [TranslationOptions?]): PluginMessageValue;
+}
+
+const messageDefinitions = new WeakMap<object, {
+  resources: Readonly<Record<string, TranslationResource>>;
+  key: string;
+  options?: TranslationOptions;
+}>();
+
+export function getPreviewLocale(): string {
+  if (typeof location === 'undefined') return 'zh-CN';
+  const lang = new URLSearchParams(location.search).get('lang');
+  if (lang && lang.toLowerCase().startsWith('en')) return 'en';
+  return 'zh-CN';
+}
+
+function flattenResource(resource: TranslationResource, prefix = ''): Map<string, string> {
+  if (!resource || typeof resource !== 'object' || Array.isArray(resource)) {
+    throw new Error('Translation resources must be objects of strings');
+  }
+  const result = new Map<string, string>();
+  for (const [key, value] of Object.entries(resource)) {
+    const path = prefix ? `${prefix}.${key}` : key;
+    if (typeof value === 'string') result.set(path, value);
+    else for (const entry of flattenResource(value, path)) result.set(entry[0], entry[1]);
+  }
+  return result;
+}
+
+function placeholders(value: string): string[] {
+  return [...new Set([...value.matchAll(/{{-?\s*([^},\s]+)(?:[^}]*)}}/g)].map(match => match[1]))].sort();
+}
+
+function validateResources(resources: Readonly<Record<string, TranslationResource>> & { readonly en: TranslationResource }) {
+  const english = flattenResource(resources.en);
+  if (!english.size) throw new Error('Plugin translations require English messages');
+  for (const [locale, resource] of Object.entries(resources)) {
+    for (const [key, value] of flattenResource(resource)) {
+      const source = english.get(key) ?? english.get(`${key.replace(/_(zero|one|two|few|many|other)$/, '')}_other`);
+      if (source === undefined) throw new Error(`Unknown translation key in ${locale}: ${key}`);
+      if (placeholders(value).join(',') !== placeholders(source).join(',')) {
+        throw new Error(`Translation placeholders differ in ${locale}: ${key}`);
+      }
+    }
+  }
+  return english;
+}
+
+function lookupResource(resource: TranslationResource | undefined, key: string): string | undefined {
+  let current: string | TranslationResource | undefined = resource;
+  for (const part of key.split('.')) {
+    if (!current || typeof current === 'string') return undefined;
+    current = current[part];
+  }
+  return typeof current === 'string' ? current : undefined;
+}
+
+function interpolate(template: string, options?: TranslationOptions): string {
+  return template.replace(/{{-?\s*([^},\s]+)[^}]*}}/g, (_, name: string) => {
+    const value = options?.[name];
+    if (value === undefined) throw new Error(`Missing translation value: ${name}`);
+    return String(value);
+  });
+}
+
+export function defineTranslations(definition: { readonly resources: TranslationDefinition['resources'] }) {
+  const english = validateResources(definition.resources);
+  return {
+    resources: definition.resources,
+    message(key: string, ...args: [TranslationOptions?]): PluginMessageValue {
+      const source = english.get(key) ?? english.get(`${key.replace(/_(zero|one|two|few|many|other)$/, '')}_other`);
+      if (source === undefined) throw new Error(`Unknown translation key: ${key}`);
+      const options = args[0];
+      for (const name of placeholders(source)) {
+        if (options?.[name] === undefined) throw new Error(`Missing translation value: ${name} (${key})`);
+      }
+      const message = Object.freeze({}) as PluginMessageValue;
+      messageDefinitions.set(message, { resources: definition.resources, key, options });
+      return message;
+    },
+  };
+}
+
+export function resolvePluginText(text: unknown, locale = getPreviewLocale()): string {
+  if (typeof text === 'string') return text;
+  if (typeof text !== 'object' || text === null) {
+    throw new Error('Plugin label must be a non-empty string or a translation message');
+  }
+  const definition = messageDefinitions.get(text);
+  if (!definition) throw new Error('Plugin labels must use messages.message()');
+  const template = lookupResource(definition.resources[locale], definition.key)
+    ?? lookupResource(definition.resources.en, definition.key);
+  if (template === undefined) throw new Error(`Unknown translation key: ${definition.key}`);
+  return interpolate(template, definition.options);
+}
+
+export function useTranslation(messages: TranslationMessages) {
+  const locale = getPreviewLocale();
+  return useMemo(() => ({
+    locale,
+    t: (key: string, ...args: [TranslationOptions?]) => resolvePluginText(messages.message(key, ...args), locale),
+  }), [messages, locale]);
+}
 import {
   getAutoProfileStateRpc, setLastSelectedProfileRpc, watchAutoProfileStateSubscription,
   type AutoProfileState,
@@ -26,7 +137,7 @@ import {
   agents, fingerprintBankError, fingerprintBankReady, fingerprintModels, fingerprintPresets, fingerprintProfiles,
   fingerprintPromptEn, fingerprintPromptJa, fingerprintPromptZh, fingerprintRecordForVerdict, fingerprintRecords,
   fingerprintResultView, fingerprintRunningView, fingerprintScheduler, fingerprintSettingsValues, fingerprintTargetsSnapshot,
-  host, hosts, launches, otherHost, workspaces, profiles, savedDisclosureSettings, scenario, sessions, usageResult,
+  fixtureText, host, hosts, launches, otherHost, workspaces, profiles, savedDisclosureSettings, scenario, sessions, usageResult,
 } from '../fixtures';
 
 if (scenario === 'auto-profile-composer') {
@@ -35,7 +146,7 @@ if (scenario === 'auto-profile-composer') {
   agents.push({ ...running, metadata: {
     ...running.metadata,
     'auto-profile.profileId': 'design',
-    'auto-profile.profileName': design?.name ?? '界面设计',
+    'auto-profile.profileName': design?.name ?? fixtureText('界面设计', 'UI Designer'),
     'auto-profile.source': 'default',
   } });
 }
@@ -73,7 +184,7 @@ async function inferProfiles(input: RpcInput<typeof inferProfilesRpc>) {
   const { agentIds } = inferProfilesRpc.input.parse(input);
   if (scenario === 'roles-error') {
     performance.mark('preview-inference-failed');
-    throw new Error('演示主机无法推断配置');
+    throw new Error(fixtureText('演示主机无法推断配置', 'Demo host could not infer profiles'));
   }
   const candidates = parseProfiles(profiles);
   const results = agentIds.map(agentId => {
@@ -99,7 +210,7 @@ export const usage = {
 async function readUsage(hostId: string, input: RpcInput<typeof usageRpc>) {
   const { agentIds } = usageRpc.input.parse(input);
   usage.calls.push({ hostId, agentIds, time: performance.now() });
-  if (unavailable) throw new Error('演示主机暂时无法读取用量');
+  if (unavailable) throw new Error(fixtureText('演示主机暂时无法读取用量', 'Demo host could not read usage right now'));
   const results = agentIds.map(id => usageResult(hostId, id, refreshed));
   if (scenario === 'stats-loading' || (scenario === 'stats-composer-delay' && usage.calls.length === 1)) {
     await pending;
@@ -176,7 +287,7 @@ function fpAddAlert(count = 1) {
 function fpAckAlerts() {
   if (fpAckFailures > 0) {
     fpAckFailures -= 1;
-    throw new Error('演示未读确认失败');
+    throw new Error(fixtureText('演示未读确认失败', 'Demo unread acknowledgement failed'));
   }
   fpAckCount += 1;
   fpUnread = 0;
@@ -231,7 +342,7 @@ function fpEndpoint(baseUrl: string): string {
     const url = new URL(baseUrl.trim());
     return `${url.origin}${url.pathname}`.replace(/\/+$/, '');
   } catch {
-    throw new Error('API 地址无效');
+    throw new Error(fixtureText('API 地址无效', 'Invalid API URL'));
   }
 }
 
@@ -250,7 +361,7 @@ function fpTargetSnapshot(input: RunTargetInput): TargetSnapshot {
   }
   if (input.kind === 'profile') {
     const profile = fingerprintProfiles.find(item => item.profileId === input.profileId);
-    if (!profile) throw new Error('配置文件不存在');
+    if (!profile) throw new Error(fixtureText('配置文件不存在', 'Profile not found'));
     const model = profile.resolvedModel ?? profile.model ?? '';
     return {
       key: targetKey({ kind: 'profile', profileId: input.profileId }),
@@ -265,7 +376,7 @@ function fpTargetSnapshot(input: RunTargetInput): TargetSnapshot {
   }
   if (input.kind === 'preset') {
     const preset = fingerprintPresets.find(item => item.id === input.presetId);
-    if (!preset) throw new Error('预设不存在');
+    if (!preset) throw new Error(fixtureText('预设不存在', 'Preset not found'));
     return {
       key: targetKey({ kind: 'preset', presetId: input.presetId }),
       kind: 'preset',
@@ -279,8 +390,8 @@ function fpTargetSnapshot(input: RunTargetInput): TargetSnapshot {
   }
   const endpoint = fpEndpoint(input.baseUrl);
   const model = input.model.trim();
-  if (!model) throw new Error('模型不能为空');
-  if (!input.apiKey.trim()) throw new Error('API Key 不能为空');
+  if (!model) throw new Error(fixtureText('模型不能为空', 'Model is required'));
+  if (!input.apiKey.trim()) throw new Error(fixtureText('API Key 不能为空', 'API key is required'));
   return {
     key: targetKey({ kind: 'external', baseUrl: input.baseUrl, model }),
     kind: 'external',
@@ -295,7 +406,7 @@ function fpTargetSnapshot(input: RunTargetInput): TargetSnapshot {
 
 function fpStartRun(rawInput: unknown): RunView {
   const input = startFingerprintRunRpc.input.parse(rawInput);
-  if (fpActive && fpQueued.length >= 10) throw new Error('队列已满');
+  if (fpActive && fpQueued.length >= 10) throw new Error(fixtureText('队列已满', 'Queue is full'));
   const target = fpTargetSnapshot(input.target);
   const options = fpResolvedOptions(input.options, input.target.kind === 'paseo' || input.target.kind === 'profile' ? 300 : 120);
   const now = new Date().toISOString();
@@ -415,7 +526,7 @@ function fpFinishRun(code: VerdictCode = 'cross_family_substitution') {
   return record;
 }
 
-function fpFailRun(error = '连接超时') {
+function fpFailRun(error = fixtureText('连接超时', 'Connection timed out')) {
   if (!fpActive) return;
   const now = new Date().toISOString();
   fpLastFinished = {
@@ -465,7 +576,7 @@ export function useRpc(contract: unknown) {
     if (contract === saveFingerprintPresetRpc) {
       const data: PresetSaveInput = saveFingerprintPresetRpc.input.parse(input);
       let existing = data.id ? fingerprintPresets.find(preset => preset.id === data.id) : undefined;
-      if (data.id && !existing) return Promise.reject(new Error('预设不存在'));
+      if (data.id && !existing) return Promise.reject(new Error(fixtureText('预设不存在', 'Preset not found')));
       let id = data.id;
       if (!id) {
         do { id = `preset-${++fpPresetSeq}`; } while (fingerprintPresets.some(preset => preset.id === id));
@@ -474,7 +585,7 @@ export function useRpc(contract: unknown) {
       if (data.secret.kind === 'env') secret = { kind: 'env', name: data.secret.name };
       else if (data.secret.kind === 'dpapi') secret = { kind: 'dpapi' };
       else {
-        if (!existing) return Promise.reject(new Error('新预设必须提供密钥'));
+        if (!existing) return Promise.reject(new Error(fixtureText('新预设必须提供密钥', 'New presets must provide a key')));
         secret = existing.secret.kind === 'env' ? { ...existing.secret } : { kind: 'dpapi' };
       }
       const saved: PresetView = {
@@ -546,7 +657,12 @@ export function useRpc(contract: unknown) {
       if (data.limit) records = records.slice(0, data.limit);
       return Promise.resolve({
         records: records.map(summarize),
-        warning: scenario === 'fingerprint-history-warning' ? '数据文件 history.json 已损坏，已另存为 history.json.corrupt，将从空数据开始。' : null,
+        warning: scenario === 'fingerprint-history-warning'
+          ? fixtureText(
+              '数据文件 history.json 已损坏，已另存为 history.json.corrupt，将从空数据开始。',
+              'Data file history.json was corrupted and saved as history.json.corrupt; starting from an empty history.',
+            )
+          : null,
       });
     }
     if (contract === getFingerprintHistoryRpc) {
@@ -587,7 +703,7 @@ export function useRpc(contract: unknown) {
       }
       return Promise.resolve({ ok: true, missing: [] });
     }
-    throw new Error('预览不支持此 RPC');
+    throw new Error(fixtureText('预览不支持此 RPC', 'This RPC is not supported in preview'));
   }, [contract, hostId]);
 }
 
@@ -635,7 +751,7 @@ export function useSubscription(contract: unknown, input: unknown, onEvent: (eve
       if (scenario === 'fingerprint-error' && fpStatusAttempts === 0) {
         fpStatusAttempts += 1;
         handler.current(fpStatusEvent());
-        setState({ status: 'error', error: new Error('演示主机状态订阅中断') });
+        setState({ status: 'error', error: new Error(fixtureText('演示主机状态订阅中断', 'Demo host status subscription interrupted')) });
         return () => {};
       }
       fpStatusAttempts += 1;
@@ -646,7 +762,7 @@ export function useSubscription(contract: unknown, input: unknown, onEvent: (eve
       handler.current(fpStatusEvent());
       return () => { fpStatusListeners.delete(listener); };
     }
-    throw new Error('预览不支持此订阅');
+    throw new Error(fixtureText('预览不支持此订阅', 'This subscription is not supported in preview'));
   }, [contract, hostId, inputKey]);
   return state;
 }
@@ -654,7 +770,7 @@ export function useSubscription(contract: unknown, input: unknown, onEvent: (eve
 export const ComposerContext = createContext<PluginComposer | null>(null);
 export function useComposer() {
   const composer = useContext(ComposerContext);
-  if (!composer) throw new Error('预览缺少会话编辑器上下文');
+  if (!composer) throw new Error(fixtureText('预览缺少会话编辑器上下文', 'Preview is missing the composer context'));
   return composer;
 }
 
@@ -680,7 +796,7 @@ export function appendSession() {
   const source = agents[0];
   const id = 'legend';
   const ref = { ...source.ref, id, key: `${source.hostId}:agent:${id}` };
-  agents.push({ ...source, id, ref, title: '图例绘制' });
+  agents.push({ ...source, id, ref, title: fixtureText('图例绘制', 'Legend Drawing') });
   listeners.forEach(listener => listener());
 }
 
@@ -735,10 +851,10 @@ export function getPaseoClient(hostId: string) {
           async archive() {
             workspaceArchiveCalls.push({ serverId: hostId, workspaceId });
             if (params.has('archiveError')) {
-              return { requestId: '1', workspaceId, archivedAt: null, error: '演示主机工作区归档失败' };
+              return { requestId: '1', workspaceId, archivedAt: null, error: fixtureText('演示主机工作区归档失败', 'Demo host workspace archive failed') };
             }
             const index = workspaces.findIndex(ws => ws.hostId === hostId && ws.id === workspaceId);
-            if (index < 0) throw new Error('演示工作区不存在');
+            if (index < 0) throw new Error(fixtureText('演示工作区不存在', 'Demo workspace not found'));
             workspaces.splice(index, 1);
             for (let i = agents.length - 1; i >= 0; i--) {
               if (agents[i].hostId === hostId && agents[i].workspaceId === workspaceId) agents.splice(i, 1);
@@ -753,9 +869,9 @@ export function getPaseoClient(hostId: string) {
     ref(agentId: string) {
       return { async archive() {
         archiveCalls.push({ serverId: hostId, agentId });
-        if (params.has('archiveError')) throw new Error('演示主机归档失败');
+        if (params.has('archiveError')) throw new Error(fixtureText('演示主机归档失败', 'Demo host archive failed'));
         const index = agents.findIndex(agent => agent.hostId === hostId && agent.id === agentId);
-        if (index < 0) throw new Error('演示会话不存在');
+        if (index < 0) throw new Error(fixtureText('演示会话不存在', 'Demo session not found'));
         agents.splice(index, 1);
         listeners.forEach(listener => listener());
       } };
@@ -802,11 +918,11 @@ const observeFailure = scenario === 'settings-auto-profile-subscribe-error';
 export function readObserveCallCount() { return observeCalls; }
 export function recover() { failed = false; }
 export function renameProfile() {
-  profiles[2] = { ...profiles[2], name: '手册编辑' };
+  profiles[2] = { ...profiles[2], name: fixtureText('手册编辑', 'Manual Edit') };
   observers.forEach(observer => observer.update());
 }
 export function renameProfileOffline() {
-  profiles[2] = { ...profiles[2], name: '手册校对' };
+  profiles[2] = { ...profiles[2], name: fixtureText('手册校对', 'Manual Proofreading') };
 }
 export function reconnect() {
   observers.forEach(observer => observer.snapshot());
@@ -815,7 +931,7 @@ function createPaseo(hostId: string) {
   return {
     config: {
       async get() {
-        if (failed) throw new Error('演示主机暂时离线');
+        if (failed) throw new Error(fixtureText('演示主机暂时离线', 'Demo host is temporarily offline'));
         const selected = scenario === 'auto-profile-composer' && hostId === otherHost.id
           ? profiles.filter(profile => profile.id === 'docs')
           : scenario === 'profiles-empty' ? [] : profiles;
@@ -823,17 +939,17 @@ function createPaseo(hostId: string) {
       },
     },
     observeEvents(events: string[]) {
-      if (!events.includes('status.daemon_config_changed')) throw new Error('预览仅支持配置订阅');
+      if (!events.includes('status.daemon_config_changed')) throw new Error(fixtureText('预览仅支持配置订阅', 'Preview only supports config subscriptions'));
       observeCalls += 1;
       const subscriptions = new Set<Observer>();
       return {
-        ready: observeFailure ? Promise.reject(new Error('演示配置订阅失败')) : Promise.resolve(),
+        ready: observeFailure ? Promise.reject(new Error(fixtureText('演示配置订阅失败', 'Demo config subscription failed'))) : Promise.resolve(),
         subscribe(observer: Observer) {
           observers.add(observer);
           subscriptions.add(observer);
           if (observeFailure) {
             void Promise.resolve().then(() => {
-              if (subscriptions.has(observer)) observer.error?.(new Error('演示配置事件订阅失败'));
+              if (subscriptions.has(observer)) observer.error?.(new Error(fixtureText('演示配置事件订阅失败', 'Demo config event subscription failed')));
             });
           } else {
             observer.snapshot();
@@ -874,16 +990,16 @@ function createSettingsStore(definition: SettingsDefinition) {
     const disclosure = definition.id === 'disclosure';
     const fingerprint = definition.id === 'fingerprint';
     if (disclosure && scenario === 'settings-loading') return { status: 'loading', saving: false, saveError: null };
-    if (disclosure && settingsFailed) return { status: 'error', error: '演示主机暂时无法读取折叠设置。', saving: false, saveError: null };
+    if (disclosure && settingsFailed) return { status: 'error', error: fixtureText('演示主机暂时无法读取折叠设置。', 'Demo host could not read collapse settings right now.'), saving: false, saveError: null };
     if (disclosure && scenario === 'settings-invalid') {
-      return { status: 'invalid', error: '已保存的文档不是可识别的折叠设置。', revision: 'invalid-1', saving: false, saveError: null };
+      return { status: 'invalid', error: fixtureText('已保存的文档不是可识别的折叠设置。', 'The saved document is not a recognized collapse settings file.'), revision: 'invalid-1', saving: false, saveError: null };
     }
     if (fingerprint && scenario === 'fingerprint-settings-loading') return { status: 'loading', saving: false, saveError: null };
     if (fingerprint && scenario === 'fingerprint-settings-error') {
-      return { status: 'error', error: '演示主机暂时无法读取模型指纹设置。', saving: false, saveError: null };
+      return { status: 'error', error: fixtureText('演示主机暂时无法读取模型指纹设置。', 'Demo host could not read Model Fingerprint settings right now.'), saving: false, saveError: null };
     }
     if (fingerprint && scenario === 'fingerprint-settings-invalid') {
-      return { status: 'invalid', error: '已保存的文档不是可识别的模型指纹设置。', revision: 'invalid-1', saving: false, saveError: null };
+      return { status: 'invalid', error: fixtureText('已保存的文档不是可识别的模型指纹设置。', 'The saved document is not a recognized Model Fingerprint settings file.'), revision: 'invalid-1', saving: false, saveError: null };
     }
     const saved = disclosure ? savedDisclosureSettings : fingerprint ? fingerprintSettingsValues : null;
     const values = definition.schema.parse(saved ?? {}) as SettingsValues;
@@ -905,13 +1021,13 @@ function createSettingsStore(definition: SettingsDefinition) {
   async function save(values: unknown, revision: string) {
     if (snapshot.status !== 'ready' || snapshot.saving) return false;
     if (definition.id === 'sidebar-pins' ? params.has('pinError') : scenario === 'settings-save-error') {
-      const name = definition.id === 'sidebar-pins' ? '置顶' : '折叠';
-      snapshot = { ...snapshot, saveError: `无法保存${name}设置，请检查主机连接。` };
+      const name = definition.id === 'sidebar-pins' ? fixtureText('置顶', 'pin') : fixtureText('折叠', 'collapse');
+      snapshot = { ...snapshot, saveError: fixtureText(`无法保存${name}设置，请检查主机连接。`, `Unable to save ${name} settings. Check the host connection.`) };
       emit();
       return false;
     }
     if (revision !== snapshot.revision) {
-      snapshot = { ...snapshot, saveError: '设置已在其他窗口更改，请重新读取。' };
+      snapshot = { ...snapshot, saveError: fixtureText('设置已在其他窗口更改，请重新读取。', 'Settings changed in another window. Reload and try again.') };
       emit();
       return false;
     }

@@ -56,7 +56,7 @@ async function observe(
         }).catch(error => {
           if (!signal.aborted && loading === seen) {
             setReady(false);
-            console.warn("会话目录分页失败", hostId, error);
+            console.warn("Failed to paginate session directory", hostId, error);
           }
         }).finally(() => { if (loading === seen) loading = undefined; });
       } else {
@@ -80,7 +80,7 @@ async function observe(
       loading = undefined;
       publish(flags = new Map());
       setReady(false);
-      console.warn("会话目录断开", hostId, error);
+      console.warn("Session directory disconnected", hostId, error);
     },
   });
 }
@@ -112,7 +112,7 @@ function listen(hostId: string, listener: () => void) {
     void observe(hostId, lifetime.signal, publish, setReady).catch(error => {
       if (!lifetime.signal.aborted) {
         setReady(false);
-        console.warn("会话目录订阅失败", hostId, error);
+        console.warn("Session directory subscription failed", hostId, error);
       }
     });
   }

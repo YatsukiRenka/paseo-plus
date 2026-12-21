@@ -1,4 +1,4 @@
-import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { useSettings, useTranslation, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SettingsCard, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
@@ -10,6 +10,7 @@ import {
 } from "../shared/settings";
 import { PLUGIN_VERSION } from "../shared/version";
 import { Button } from "./agent-detail";
+import { messages } from "./translations";
 import { useAgentProfiles } from "./use-agent-profiles";
 import { useAutoProfileState } from "./use-auto-profile-state";
 
@@ -72,14 +73,16 @@ function AutoProfileSettingsSection({ theme }: { theme: Theme }) {
   const profiles = useAgentProfiles();
   const state = useAutoProfileState();
   const { colors, fontSize } = theme;
-  const info = "主机级设置，应用于当前主机新建的交互式会话。";
+  const { t } = useTranslation(messages);
+  const info = t("settings.autoProfile.info");
+  const title = t("settings.autoProfile.title");
 
   if (settings.status === "loading") {
     return (
-      <SettingsSection title="自动配置" info={info} testID="auto-profile-settings">
+      <SettingsSection title={title} info={info} testID="auto-profile-settings">
         <SettingsCard>
           <View style={{ padding: 12 }}>
-            <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>正在读取自动配置…</Text>
+            <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>{t("settings.autoProfile.loading")}</Text>
           </View>
         </SettingsCard>
       </SettingsSection>
@@ -87,32 +90,36 @@ function AutoProfileSettingsSection({ theme }: { theme: Theme }) {
   }
   if (settings.status === "error") {
     return (
-      <Failure theme={theme} sectionTitle="自动配置" testID="auto-profile-settings" info={info} title="无法读取自动配置。" detail={settings.error}
-        actions={<Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />} />
+      <Failure theme={theme} sectionTitle={title} testID="auto-profile-settings" info={info}
+        title={t("settings.autoProfile.loadErrorTitle")} detail={settings.error}
+        actions={<Action theme={theme} label={t("common.reload")} onPress={() => void settings.reload()} />} />
     );
   }
   if (settings.status === "invalid") {
     return (
-      <Failure theme={theme} sectionTitle="自动配置" testID="auto-profile-settings" info={info} title="已保存的自动配置无法解析。" detail={`${settings.error} 原始数据仍保留。`}
+      <Failure theme={theme} sectionTitle={title} testID="auto-profile-settings" info={info}
+        title={t("settings.autoProfile.parseErrorTitle")}
+        detail={t("common.rawDataPreserved", { error: settings.error })}
         actions={<>
-          <Action theme={theme} label="恢复默认设置" onPress={() => void settings.reset()} />
-          <Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />
+          <Action theme={theme} label={t("common.resetDefaults")} onPress={() => void settings.reset()} />
+          <Action theme={theme} label={t("common.reload")} onPress={() => void settings.reload()} />
         </>} />
     );
   }
   const profilesError = profiles.error?.message ?? state.error?.message ?? null;
   if (profilesError) {
     return (
-      <Failure theme={theme} sectionTitle="自动配置" testID="auto-profile-settings" info={info} title="无法读取自动配置。" detail={profilesError}
-        actions={<Action theme={theme} label="重新读取" onPress={() => { profiles.retry(); void state.retry(); }} />} />
+      <Failure theme={theme} sectionTitle={title} testID="auto-profile-settings" info={info}
+        title={t("settings.autoProfile.loadErrorTitle")} detail={profilesError}
+        actions={<Action theme={theme} label={t("common.reload")} onPress={() => { profiles.retry(); void state.retry(); }} />} />
     );
   }
   if (!profiles.data || !state.data) {
     return (
-      <SettingsSection title="自动配置" info={info} testID="auto-profile-settings">
+      <SettingsSection title={title} info={info} testID="auto-profile-settings">
         <SettingsCard>
           <View style={{ padding: 12 }}>
-            <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>正在读取自动配置…</Text>
+            <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>{t("settings.autoProfile.loading")}</Text>
           </View>
         </SettingsCard>
       </SettingsSection>
@@ -125,26 +132,27 @@ function AutoProfileSettingsSection({ theme }: { theme: Theme }) {
   const deleted = values.defaultProfileId !== LAST_SELECTED_PROFILE_ID &&
     !profiles.data.some((profile) => profile.id === values.defaultProfileId);
   const options = [
-    { value: LAST_SELECTED_PROFILE_ID, label: "上次主动选择的配置文件" },
+    { value: LAST_SELECTED_PROFILE_ID, label: t("settings.autoProfile.rememberedOption") },
     ...profiles.data.map((profile) => ({ value: profile.id, label: profile.name })),
-    ...(deleted ? [{ value: values.defaultProfileId, label: "配置文件已删除" }] : []),
+    ...(deleted ? [{ value: values.defaultProfileId, label: t("settings.autoProfile.deletedOption") }] : []),
   ];
 
   return (
-    <SettingsSection title="自动配置" info={info} testID="auto-profile-settings">
+    <SettingsSection title={title} info={info} testID="auto-profile-settings">
       <SettingsCard>
-        <SettingsSwitch testID="settings-auto-profile-enabled" label="新建会话默认注入配置文件"
-          hint="仅应用于新建聊天；手动选择其他模型或配置文件时遵循当前选择。"
+        <SettingsSwitch testID="settings-auto-profile-enabled" label={t("settings.autoProfile.enabledLabel")}
+          hint={t("settings.autoProfile.enabledHint")}
           value={values.enabled} disabled={saving}
           onValueChange={(value) => { void settings.save({ ...values, enabled: value }, revision); }} />
-        <SettingsSelect testID="settings-auto-profile-default" label="默认配置文件"
-          hint={deleted ? "指定配置文件已删除，请重新选择；当前不会注入默认配置。"
-            : remembered ? `当前记忆：${remembered.name}` : "当前尚无记录"}
+        <SettingsSelect testID="settings-auto-profile-default" label={t("settings.autoProfile.defaultProfile")}
+          hint={deleted ? t("settings.autoProfile.deletedDefaultHint")
+            : remembered ? t("settings.autoProfile.rememberedHint", { name: remembered.name })
+              : t("settings.autoProfile.noRemembered")}
           value={values.defaultProfileId} options={options} disabled={!values.enabled || saving}
           onValueChange={(value) => { void settings.save({ ...values, defaultProfileId: value }, revision); }} />
-        <SettingsRow testID="settings-auto-profile-remembered" label="上次主动选择的配置文件"
-          hint={rememberedId && !remembered ? "记忆的配置文件已删除" : undefined}>
-          <Text style={{ color: colors.foreground }}>{remembered?.name ?? "暂无记录"}</Text>
+        <SettingsRow testID="settings-auto-profile-remembered" label={t("settings.autoProfile.rememberedOption")}
+          hint={rememberedId && !remembered ? t("settings.autoProfile.rememberedDeleted") : undefined}>
+          <Text style={{ color: colors.foreground }}>{remembered?.name ?? t("settings.autoProfile.noRecord")}</Text>
         </SettingsRow>
       </SettingsCard>
       {saveError ? (
@@ -152,11 +160,11 @@ function AutoProfileSettingsSection({ theme }: { theme: Theme }) {
           <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: fontSize?.sm ?? 12 }}>
             {saveError}
           </Text>
-          <Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />
+          <Action theme={theme} label={t("common.reload")} onPress={() => void settings.reload()} />
         </View>
       ) : saving ? (
         <View style={{ paddingHorizontal: 12, paddingTop: 8 }}>
-          <Notice theme={theme}>正在保存…</Notice>
+          <Notice theme={theme}>{t("common.saving")}</Notice>
         </View>
       ) : null}
     </SettingsSection>
@@ -166,13 +174,15 @@ function AutoProfileSettingsSection({ theme }: { theme: Theme }) {
 function DisclosureDefaultsSection({ theme }: { theme: Theme }) {
   const settings = useSettings(disclosureSettings);
   const { colors, fontSize } = theme;
+  const { t } = useTranslation(messages);
+  const title = t("settings.disclosure.title");
 
   if (settings.status === "loading") {
     return (
-      <SettingsSection title="折叠默认值">
+      <SettingsSection title={title}>
         <SettingsCard>
           <View style={{ padding: 12 }}>
-            <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>正在读取设置…</Text>
+            <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>{t("settings.disclosure.loading")}</Text>
           </View>
         </SettingsCard>
       </SettingsSection>
@@ -180,16 +190,17 @@ function DisclosureDefaultsSection({ theme }: { theme: Theme }) {
   }
   if (settings.status === "error") {
     return (
-      <Failure theme={theme} sectionTitle="折叠默认值" title="无法读取折叠设置。" detail={settings.error}
-        actions={<Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />} />
+      <Failure theme={theme} sectionTitle={title} title={t("settings.disclosure.loadErrorTitle")} detail={settings.error}
+        actions={<Action theme={theme} label={t("common.reload")} onPress={() => void settings.reload()} />} />
     );
   }
   if (settings.status === "invalid") {
     return (
-      <Failure theme={theme} sectionTitle="折叠默认值" title="已保存的折叠设置无法解析。" detail={`${settings.error} 原始数据仍保留。`}
+      <Failure theme={theme} sectionTitle={title} title={t("settings.disclosure.parseErrorTitle")}
+        detail={t("common.rawDataPreserved", { error: settings.error })}
         actions={<>
-          <Action theme={theme} label="恢复默认设置" onPress={() => void settings.reset()} />
-          <Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />
+          <Action theme={theme} label={t("common.resetDefaults")} onPress={() => void settings.reset()} />
+          <Action theme={theme} label={t("common.reload")} onPress={() => void settings.reload()} />
         </>} />
     );
   }
@@ -199,15 +210,15 @@ function DisclosureDefaultsSection({ theme }: { theme: Theme }) {
     void settings.save({ ...values, [key]: value }, revision);
   }
   return (
-    <SettingsSection title="折叠默认值" info="这些默认值只保存在当前设备，不会同步到其他客户端。" testID="disclosure-settings">
+    <SettingsSection title={title} info={t("settings.disclosure.info")} testID="disclosure-settings">
       <SettingsCard>
-        <SettingsSwitch label="默认折叠子代理" hint="收起父会话下的子代理，点击箭头可展开。"
+        <SettingsSwitch label={t("settings.disclosure.collapseSubagentsLabel")} hint={t("settings.disclosure.collapseSubagentsHint")}
           value={values.collapseSubagents} disabled={saving} testID="settings-collapse-subagents"
           onValueChange={value => update("collapseSubagents", value)} />
-        <SettingsSwitch label="默认折叠主机" hint="侧栏与看板中的主机分组默认收起。"
+        <SettingsSwitch label={t("settings.disclosure.collapseHostsLabel")} hint={t("settings.disclosure.collapseHostsHint")}
           value={values.collapseHosts} disabled={saving} testID="settings-collapse-hosts"
           onValueChange={value => update("collapseHosts", value)} />
-        <SettingsSwitch label="默认折叠项目" hint="项目分组默认收起，展开后仍可单独调整。"
+        <SettingsSwitch label={t("settings.disclosure.collapseProjectsLabel")} hint={t("settings.disclosure.collapseProjectsHint")}
           value={values.collapseProjects} disabled={saving} testID="settings-collapse-projects"
           onValueChange={value => update("collapseProjects", value)} />
       </SettingsCard>
@@ -216,15 +227,15 @@ function DisclosureDefaultsSection({ theme }: { theme: Theme }) {
           <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: fontSize?.sm ?? 12 }}>
             {saveError}
           </Text>
-          <Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />
+          <Action theme={theme} label={t("common.reload")} onPress={() => void settings.reload()} />
         </View>
       ) : saving ? (
         <View style={{ paddingHorizontal: 12, paddingTop: 8 }}>
-          <Notice theme={theme}>正在保存…</Notice>
+          <Notice theme={theme}>{t("common.saving")}</Notice>
         </View>
       ) : (
         <View style={{ paddingHorizontal: 12, paddingTop: 8 }}>
-          <Notice theme={theme}>侧栏和看板共用默认值，分别在本机记住主机、项目和工作区的折叠状态。子代理和筛选时的手动调整不保存。</Notice>
+          <Notice theme={theme}>{t("settings.disclosure.note")}</Notice>
         </View>
       )}
     </SettingsSection>
@@ -237,12 +248,13 @@ function ShortcutKeycap({ theme, value, editable, testID, onChangeText }: {
   theme: Theme; value: string; editable: boolean; testID: string; onChangeText(text: string): void;
 }) {
   const { colors, fontSize } = theme;
+  const { t } = useTranslation(messages);
   return (
     <TextInput
       testID={testID}
       value={value.toUpperCase()}
       editable={editable}
-      placeholder="无"
+      placeholder={t("settings.shortcuts.emptyKeyPlaceholder")}
       placeholderTextColor={colors.foregroundMuted}
       maxLength={2}
       autoCapitalize="characters"
@@ -263,17 +275,19 @@ function SidebarShortcutsSection({ theme }: { theme: Theme }) {
   const settings = useSettings(sidebarShortcutsSettings);
   const [duplicate, setDuplicate] = useState<{ revision: string; field: ShortcutField } | null>(null);
   const { colors, fontSize } = theme;
-  const info = "仅保存在当前设备；开启后在侧边栏聚焦会话标题时按单键触发。";
+  const { t } = useTranslation(messages);
+  const info = t("settings.shortcuts.info");
+  const title = t("settings.shortcuts.title");
   useEffect(() => {
     if (settings.status !== "ready") setDuplicate(null);
   }, [settings.status]);
 
   if (settings.status === "loading") {
     return (
-      <SettingsSection title="侧边栏快捷键" info={info} testID="shortcuts-settings">
+      <SettingsSection title={title} info={info} testID="shortcuts-settings">
         <SettingsCard>
           <View style={{ padding: 12 }}>
-            <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>正在读取快捷键设置…</Text>
+            <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>{t("settings.shortcuts.loading")}</Text>
           </View>
         </SettingsCard>
       </SettingsSection>
@@ -281,16 +295,19 @@ function SidebarShortcutsSection({ theme }: { theme: Theme }) {
   }
   if (settings.status === "error") {
     return (
-      <Failure theme={theme} sectionTitle="侧边栏快捷键" testID="shortcuts-settings" info={info} title="无法读取快捷键设置。" detail={settings.error}
-        actions={<Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />} />
+      <Failure theme={theme} sectionTitle={title} testID="shortcuts-settings" info={info}
+        title={t("settings.shortcuts.loadErrorTitle")} detail={settings.error}
+        actions={<Action theme={theme} label={t("common.reload")} onPress={() => void settings.reload()} />} />
     );
   }
   if (settings.status === "invalid") {
     return (
-      <Failure theme={theme} sectionTitle="侧边栏快捷键" testID="shortcuts-settings" info={info} title="已保存的快捷键设置无法解析。" detail={`${settings.error} 原始数据仍保留。`}
+      <Failure theme={theme} sectionTitle={title} testID="shortcuts-settings" info={info}
+        title={t("settings.shortcuts.parseErrorTitle")}
+        detail={t("common.rawDataPreserved", { error: settings.error })}
         actions={<>
-          <Action theme={theme} label="恢复默认设置" onPress={() => void settings.reset()} />
-          <Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />
+          <Action theme={theme} label={t("common.resetDefaults")} onPress={() => void settings.reset()} />
+          <Action theme={theme} label={t("common.reload")} onPress={() => void settings.reload()} />
         </>} />
     );
   }
@@ -308,31 +325,31 @@ function SidebarShortcutsSection({ theme }: { theme: Theme }) {
     setDuplicate(null);
     void settings.save(next, revision);
   }
-  const duplicateError = (field: ShortcutField) => activeDuplicate === field ? "快捷键不能与其他操作重复" : undefined;
+  const duplicateError = (field: ShortcutField) => activeDuplicate === field ? t("settings.shortcuts.duplicateError") : undefined;
 
   return (
-    <SettingsSection title="侧边栏快捷键" info={info} testID="shortcuts-settings">
+    <SettingsSection title={title} info={info} testID="shortcuts-settings">
       <SettingsCard>
-        <SettingsSwitch testID="settings-shortcuts-enabled" label="启用侧边栏单键快捷键"
-          hint="默认关闭；关闭时聚焦会话行不会响应单键操作。"
+        <SettingsSwitch testID="settings-shortcuts-enabled" label={t("settings.shortcuts.enabledLabel")}
+          hint={t("settings.shortcuts.enabledHint")}
           value={values.enabled} disabled={saving}
           onValueChange={(value) => {
             setDuplicate(null);
             void settings.save({ ...values, enabled: value }, revision);
           }} />
-        <SettingsRow label="置顶 / 取消置顶会话树" hint="仅对顶层主会话生效；留空则停用此键。"
+        <SettingsRow label={t("settings.shortcuts.pinLabel")} hint={t("settings.shortcuts.pinHint")}
           error={duplicateError("pin")}>
           <ShortcutKeycap theme={theme} testID="settings-shortcut-pin" value={values.pin}
             editable={values.enabled && !saving}
             onChangeText={(text) => updateKey("pin", text)} />
         </SettingsRow>
-        <SettingsRow label="归档当前会话" hint="弹出会话归档确认；留空则停用此键。"
+        <SettingsRow label={t("settings.shortcuts.archiveSessionLabel")} hint={t("settings.shortcuts.archiveSessionHint")}
           error={duplicateError("archiveSession")}>
           <ShortcutKeycap theme={theme} testID="settings-shortcut-archive-session" value={values.archiveSession}
             editable={values.enabled && !saving}
             onChangeText={(text) => updateKey("archiveSession", text)} />
         </SettingsRow>
-        <SettingsRow label="归档整个工作区" hint="弹出工作区整体归档确认；留空则停用此键。"
+        <SettingsRow label={t("settings.shortcuts.archiveWorkspaceLabel")} hint={t("settings.shortcuts.archiveWorkspaceHint")}
           error={duplicateError("archiveWorkspace")}>
           <ShortcutKeycap theme={theme} testID="settings-shortcut-archive-workspace" value={values.archiveWorkspace}
             editable={values.enabled && !saving}
@@ -344,11 +361,11 @@ function SidebarShortcutsSection({ theme }: { theme: Theme }) {
           <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: fontSize?.sm ?? 12 }}>
             {saveError}
           </Text>
-          <Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />
+          <Action theme={theme} label={t("common.reload")} onPress={() => void settings.reload()} />
         </View>
       ) : saving ? (
         <View style={{ paddingHorizontal: 12, paddingTop: 8 }}>
-          <Notice theme={theme}>正在保存…</Notice>
+          <Notice theme={theme}>{t("common.saving")}</Notice>
         </View>
       ) : null}
     </SettingsSection>
@@ -358,14 +375,16 @@ function SidebarShortcutsSection({ theme }: { theme: Theme }) {
 function WorktreePlacementSection({ theme }: { theme: Theme }) {
   const settings = useSettings(worktreePlacementSettings);
   const { colors, fontSize } = theme;
-  const info = "主机级设置，应用于当前主机通过 Paseo 新建的 Git Worktree。";
+  const { t } = useTranslation(messages);
+  const info = t("settings.worktree.info");
+  const title = t("settings.worktree.title");
 
   if (settings.status === "loading") {
     return (
-      <SettingsSection title="Worktree 目录" info={info} testID="worktree-placement-settings">
+      <SettingsSection title={title} info={info} testID="worktree-placement-settings">
         <SettingsCard>
           <View style={{ padding: 12 }}>
-            <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>正在读取 Worktree 目录设置…</Text>
+            <Text style={{ color: colors.foregroundMuted, fontSize: fontSize?.base ?? 14 }}>{t("settings.worktree.loading")}</Text>
           </View>
         </SettingsCard>
       </SettingsSection>
@@ -373,30 +392,33 @@ function WorktreePlacementSection({ theme }: { theme: Theme }) {
   }
   if (settings.status === "error") {
     return (
-      <Failure theme={theme} sectionTitle="Worktree 目录" testID="worktree-placement-settings" info={info} title="无法读取 Worktree 目录设置。" detail={settings.error}
-        actions={<Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />} />
+      <Failure theme={theme} sectionTitle={title} testID="worktree-placement-settings" info={info}
+        title={t("settings.worktree.loadErrorTitle")} detail={settings.error}
+        actions={<Action theme={theme} label={t("common.reload")} onPress={() => void settings.reload()} />} />
     );
   }
   if (settings.status === "invalid") {
     return (
-      <Failure theme={theme} sectionTitle="Worktree 目录" testID="worktree-placement-settings" info={info} title="已保存的 Worktree 目录设置无法解析。" detail={`${settings.error} 原始数据仍保留。`}
+      <Failure theme={theme} sectionTitle={title} testID="worktree-placement-settings" info={info}
+        title={t("settings.worktree.parseErrorTitle")}
+        detail={t("common.rawDataPreserved", { error: settings.error })}
         actions={<>
-          <Action theme={theme} label="恢复默认设置" onPress={() => void settings.reset()} />
-          <Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />
+          <Action theme={theme} label={t("common.resetDefaults")} onPress={() => void settings.reset()} />
+          <Action theme={theme} label={t("common.reload")} onPress={() => void settings.reload()} />
         </>} />
     );
   }
 
   const { values, revision, saving, saveError } = settings;
   return (
-    <SettingsSection title="Worktree 目录" info={info} testID="worktree-placement-settings">
+    <SettingsSection title={title} info={info} testID="worktree-placement-settings">
       <SettingsCard>
-        <SettingsSwitch testID="settings-worktree-placement-enabled" label="将新建 Worktree 放在项目内 .worktree 目录"
-          hint="默认关闭；开启后新建 Worktree 落在 <仓库根目录>/.worktree/<名称>，不再占用默认目录。"
+        <SettingsSwitch testID="settings-worktree-placement-enabled" label={t("settings.worktree.enabledLabel")}
+          hint={t("settings.worktree.enabledHint")}
           value={values.enabled} disabled={saving}
           onValueChange={(value) => { void settings.save({ ...values, enabled: value }, revision); }} />
-        <SettingsSwitch testID="settings-worktree-placement-exclude" label="自动将 .worktree/ 写入 .git/info/exclude"
-          hint="仅本地生效，不修改仓库 .gitignore，避免 .worktree/ 出现在 git status 中。"
+        <SettingsSwitch testID="settings-worktree-placement-exclude" label={t("settings.worktree.excludeLabel")}
+          hint={t("settings.worktree.excludeHint")}
           value={values.addToGitExclude} disabled={!values.enabled || saving}
           onValueChange={(value) => { void settings.save({ ...values, addToGitExclude: value }, revision); }} />
       </SettingsCard>
@@ -405,11 +427,11 @@ function WorktreePlacementSection({ theme }: { theme: Theme }) {
           <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: fontSize?.sm ?? 12 }}>
             {saveError}
           </Text>
-          <Action theme={theme} label="重新读取" onPress={() => void settings.reload()} />
+          <Action theme={theme} label={t("common.reload")} onPress={() => void settings.reload()} />
         </View>
       ) : saving ? (
         <View style={{ paddingHorizontal: 12, paddingTop: 8 }}>
-          <Notice theme={theme}>正在保存…</Notice>
+          <Notice theme={theme}>{t("common.saving")}</Notice>
         </View>
       ) : null}
     </SettingsSection>

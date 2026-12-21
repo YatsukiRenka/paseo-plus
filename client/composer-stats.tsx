@@ -1,9 +1,10 @@
 /// <reference lib="dom" />
-import type { PluginComposerPillItemProps } from "@getpaseo/plugin/client";
+import { useTranslation, type PluginComposerPillItemProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Keyboard, Pressable, Text, View } from "react-native";
 import { toReadings } from "../shared/usage";
+import { messages } from "./translations";
 import { formatUsage, usageDetails, type UsageSection } from "./usage-format";
 import { isInputPart, UsagePopover } from "./usage-popover";
 import { useUsage } from "./use-usage";
@@ -58,6 +59,7 @@ function WebFooter({ theme, items, status, open, select }: FooterProps) {
   const footer = useRef<HTMLDivElement>(null);
   const dialogId = useId();
   const { colors } = theme;
+  const { t } = useTranslation(messages);
   useLayoutEffect(() => {
     const parent = anchor.current!;
     const line = footer.current!;
@@ -70,7 +72,7 @@ function WebFooter({ theme, items, status, open, select }: FooterProps) {
   return (
     <div ref={anchor} hidden>
       <div ref={footer} className="team-usage-footer" role="group"
-        aria-label={status === "…" ? "正在加载当前会话用量" : "当前会话用量"}
+        aria-label={status === "…" ? t("composerStats.loadingAria") : t("composerStats.currentAria")}
         style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end",
           flexShrink: 0, minWidth: 0, gap: 4, paddingTop: 4, color: colors.foregroundMuted,
           fontSize: theme.fontSize?.sm ?? 12, fontVariantNumeric: "tabular-nums", textAlign: "right" }}>
@@ -116,6 +118,7 @@ function WebFooter({ theme, items, status, open, select }: FooterProps) {
 
 function NativeFooter({ theme, items, status, open, select }: FooterProps) {
   const { colors } = theme;
+  const { t } = useTranslation(messages);
   const [focused, setFocused] = useState<Toggle["id"] | null>(null);
   const blurFrame = useRef<number | null>(null);
   const touching = useRef(false);
@@ -165,7 +168,7 @@ function NativeFooter({ theme, items, status, open, select }: FooterProps) {
         ))}
       </ScrollView>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 4 }}>
-        {status ? <Text style={caption} accessibilityLabel={status === "…" ? "正在加载当前会话用量" : status}>
+        {status ? <Text style={caption} accessibilityLabel={status === "…" ? t("composerStats.loadingAria") : status}>
           {status}
         </Text> : items.map(({ id, text, section }) => (
           <Pressable key={id} accessibilityRole="button" accessibilityLabel={`${section.title} ${text}`}
@@ -187,20 +190,21 @@ function NativeFooter({ theme, items, status, open, select }: FooterProps) {
 }
 
 function CurrentUsage({ agentId, host, theme, layout }: PluginComposerPillItemProps) {
+  const { t, locale } = useTranslation(messages);
   const { results, loading, error } = useUsage(host.id, [agentId], true);
   const [selected, select] = useState<Toggle["id"] | null>(null);
   const stats = results.get(agentId)?.stats ?? null;
   const readings = toReadings(stats);
-  const { turnsSteps, speed, tokens, cache } = formatUsage(readings);
-  const { activity, usage } = usageDetails(stats);
+  const { turnsSteps, speed, tokens, cache } = formatUsage(readings, locale);
+  const { activity, usage } = usageDetails(stats, locale);
   const items: Toggle[] = [];
   if (activity && (readings.turns !== null || readings.steps !== null || readings.tps !== null)) {
     items.push({ id: "activity", text: `${turnsSteps} · ${speed}`, section: activity });
   }
   if (usage && readings.total !== null) {
-    items.push({ id: "usage", text: `${tokens} tokens · 缓存 ${cache}`, section: usage });
+    items.push({ id: "usage", text: t("usage.composerSummary", { tokens, cache }), section: usage });
   }
-  const status = error ? "用量统计暂不可用，正在重试。" : loading ? "…" : items.length ? "" : "暂无用量数据";
+  const status = error ? t("common.usageUnavailableRetry") : loading ? "…" : items.length ? "" : t("composerStats.noData");
   const open = status ? undefined : items.find(item => item.id === selected);
   useLayoutEffect(() => {
     if (selected && !open) select(null);

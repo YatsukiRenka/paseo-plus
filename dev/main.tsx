@@ -11,9 +11,12 @@ import contribute from '../index.client';
 import { host, hosts, otherHost, scenario, sessions, theme, workspaces } from './fixtures';
 import {
   appendSession, archiveCalls, ComposerContext, finishInitialization, finishLayout, fingerprintPreview,
-  readAutoProfileState, readObserveCallCount, reconnect, recover, renameProfile, renameProfileOffline, RpcHost,
-  settingsSnapshot, toggleActivity, usage, workspaceArchiveCalls,
+  getPreviewLocale, readAutoProfileState, readObserveCallCount, reconnect, recover, renameProfile, renameProfileOffline,
+  resolvePluginText, RpcHost, settingsSnapshot, toggleActivity, usage, workspaceArchiveCalls,
 } from './stubs/plugin-client';
+
+const previewZh = getPreviewLocale() === 'zh-CN';
+const previewText = (zh: string, en: string) => (previewZh ? zh : en);
 
 const screens = new Map<string, PluginScreenContribution>();
 const settingsScreens = new Map<string, PluginSettingsScreenContribution>();
@@ -150,19 +153,19 @@ function DraftComposerPane({ compact }: { compact: boolean }) {
     fontFamily: 'system-ui' }}>
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
       <strong style={{ color: colors.foreground, fontSize: 13 }}>
-        草稿会话 <span data-testid="draft-host-label">{target.label}</span>
+        {previewText('草稿会话', 'Draft Session')} <span data-testid="draft-host-label">{target.label}</span>
       </strong>
       <div style={{ display: 'flex', gap: 8 }}>
         <button data-testid="draft-switch-host"
           onClick={() => setTarget(current => current === host ? otherHost : host)}
           style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid ' + colors.border,
             backgroundColor: colors.surface2, color: colors.foreground, cursor: 'pointer', fontSize: 12 }}>
-          切换主机
+          {previewText('切换主机', 'Switch host')}
         </button>
         <button data-testid="draft-diverge-model" onClick={() => store.setModel('gpt-5-mini')}
           style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid ' + colors.border,
             backgroundColor: colors.surface2, color: colors.foreground, cursor: 'pointer', fontSize: 12 }}>
-          模拟切换模型
+          {previewText('模拟切换模型', 'Simulate model change')}
         </button>
       </div>
     </div>
@@ -171,7 +174,7 @@ function DraftComposerPane({ compact }: { compact: boolean }) {
         <div data-testid="draft-message-input-root" style={{ display: 'flex', flexDirection: 'column', gap: 8,
           padding: 8, borderRadius: 10, border: '1px solid ' + colors.border, backgroundColor: colors.surface0 }}>
           <Control theme={theme} host={target} layout={{ compact, platform: 'web' }} />
-          <textarea aria-label="草稿消息" rows={2} style={{ background: colors.surface1, color: colors.foreground,
+          <textarea aria-label={previewText('草稿消息', 'Draft message')} rows={2} style={{ background: colors.surface1, color: colors.foreground,
             padding: 8, borderRadius: 8, border: '1px solid ' + colors.border, resize: 'none', fontFamily: 'system-ui' }} />
         </div>
       </RpcHost.Provider>
@@ -199,7 +202,7 @@ function ComposerPane({ initialHost, compact, openScreen }: {
   }) : null;
   const input = <div data-testid="message-input-root" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
     {!dock && pills}
-    <textarea aria-label="消息" rows={3} style={{ background: colors.surface1, color: colors.foreground,
+    <textarea aria-label={previewText('消息', 'Message')} rows={3} style={{ background: colors.surface1, color: colors.foreground,
       padding: 12, borderRadius: 12, border: '1px solid ' + colors.border }} />
   </div>;
   const Content = popover?.Content;
@@ -208,8 +211,8 @@ function ComposerPane({ initialHost, compact, openScreen }: {
       minWidth: 0, gap: 12, padding: 16, color: colors.foreground, background: colors.surface0, fontFamily: 'system-ui' }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         {target.label}
-        <button onClick={() => setTarget(target === host ? otherHost : host)}>切换主机</button>
-        <button onClick={() => select(null)}>关闭会话</button>
+        <button onClick={() => setTarget(target === host ? otherHost : host)}>{previewText('切换主机', 'Switch host')}</button>
+        <button onClick={() => select(null)}>{previewText('关闭会话', 'Close session')}</button>
       </div>
       <div role="tablist" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         {sessions.map(item => <button key={item.id} role="tab" data-testid={'workspace-tab-agent_' + item.id}
@@ -242,7 +245,7 @@ function ComposerPane({ initialHost, compact, openScreen }: {
           <div style={{ padding: '0 16px 12px' }}>
             <button data-testid="close-popover" onClick={() => openPopover(null)}
               style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid ' + colors.border,
-                backgroundColor: colors.surface2, color: colors.foreground, cursor: 'pointer' }}>关闭</button>
+                backgroundColor: colors.surface2, color: colors.foreground, cursor: 'pointer' }}>{previewText('关闭', 'Close')}</button>
           </div>
         </div>
       </div> : null}
@@ -270,6 +273,10 @@ function Preview() {
       item.onSelect({ context: 'global', openScreen } as Parameters<typeof item.onSelect>[0]);
     };
   }, [openScreen]);
+  useEffect(() => {
+    const item = (settingsMode ? settingsScreens : screens).get(route.screenId);
+    document.title = resolvePluginText(item?.title ?? 'Paseo Plus');
+  }, [route.screenId]);
   if (autoProfileMode) {
     return <div data-testid="auto-profile-composer-preview" style={{ display: 'flex', flexDirection: 'column', gap: 12,
       flex: 1, padding: 12, background: theme.colors.surface0, fontFamily: 'system-ui', color: theme.colors.foreground }}>
@@ -317,7 +324,7 @@ function Preview() {
     </View>}
   </View>;
   if (scenario === 'activity') return <View style={{ flex: 1 }}>
-    <button data-testid="toggle-activity" onClick={toggleActivity}>切换布局设计等待状态</button>
+    <button data-testid="toggle-activity" onClick={toggleActivity}>{previewText('切换布局设计等待状态', 'Toggle layout design waiting state')}</button>
     {content}
   </View>;
   if (!settingsMode) return content;
@@ -327,12 +334,12 @@ function Preview() {
     <div data-testid="preview-dev-bar" style={{ display: 'flex', alignItems: 'center', gap: 8,
       padding: '4px 8px', backgroundColor: theme.colors.surface1, borderBottom: '1px solid ' + theme.colors.border,
       color: theme.colors.foregroundMuted, fontFamily: 'system-ui', fontSize: 12 }}>
-      <span>开发预览</span>
+      <span>{previewText('开发预览', 'Dev preview')}</span>
       <button data-testid="preview-toggle-route" onClick={() => openScreen({
         screenId: showingSettings ? 'dashboard' : 'disclosure' })}
         style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid ' + theme.colors.border,
           backgroundColor: theme.colors.surface2, color: theme.colors.foreground, cursor: 'pointer' }}>
-        {showingSettings ? '打开团队看板' : '返回设置页'}
+        {showingSettings ? previewText('打开团队看板', 'Open team dashboard') : previewText('返回设置页', 'Back to settings')}
       </button>
     </div>
     <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>{content}</div>

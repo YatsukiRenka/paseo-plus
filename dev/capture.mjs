@@ -2117,9 +2117,93 @@ async function checkFingerprint(browser, url) {
   }
 }
 
+async function checkEnglish(browser, url) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', error => errors.push(error.stack));
+  page.on('console', message => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  const folder = join(shots, 'en');
+  const shot = async name => {
+    await page.screenshot({ path: join(folder, `${name}-en.png`), animations: 'disabled' });
+    console.log('en/' + name + '-en');
+  };
+  async function open(theme, scenarioName) {
+    await page.setViewportSize(wide);
+    await page.goto(`${url}?theme=${theme}&case=${scenarioName}&lang=en`);
+  }
+  async function assertNoChinese(label) {
+    const bodyText = await page.locator('body').innerText();
+    assert.doesNotMatch(bodyText, /[\u4e00-\u9fff]/, `${label} 不应出现中文字符`);
+  }
+  try {
+    await open('dark', 'hosts');
+    await page.getByTestId('dashboard').waitFor();
+    await page.getByText('Demo Host', { exact: true }).first().waitFor();
+    await page.getByText('Subagent Draft', { exact: true }).first().waitFor();
+    await assertNoChinese('sidebar-dashboard-en');
+    await shot('sidebar-dashboard');
+
+    await open('light', 'sidebar');
+    const releaseGuide = page.locator('[aria-label^="Sidebar session: Release Guide"]').first();
+    await releaseGuide.waitFor();
+    await releaseGuide.click({ button: 'right' });
+    await page.getByTestId('sidebar-context-menu').waitFor();
+    await assertNoChinese('sidebar-context-menu-en');
+    await shot('sidebar-context-menu');
+
+    await open('dark', 'stats');
+    await page.getByTestId('dashboard').waitFor();
+    await page.locator('[aria-label^="Layout Design"]').first().click();
+    await page.getByText('Session Usage', { exact: true }).first().waitFor();
+    await assertNoChinese('usage-stats-en');
+    await shot('usage-stats');
+
+    await open('light', '');
+    await page.getByTestId('dashboard').waitFor();
+    await page.getByText('Profiles', { exact: true }).first().click();
+    await page.getByText('UI Designer', { exact: true }).first().click();
+    await page.getByText('Atlas Studio · UI & interaction', { exact: true }).waitFor();
+    await assertNoChinese('profiles-view-en');
+    await shot('profiles-view');
+
+    await open('dark', 'fingerprint-result');
+    await page.getByTestId('fingerprint-screen').waitFor();
+    await page.getByTestId('fingerprint-verdict').waitFor();
+    await assertNoChinese('fingerprint-workbench-en');
+    await shot('fingerprint-workbench');
+
+    await open('dark', 'fingerprint-running');
+    await page.getByTestId('fingerprint-screen').waitFor();
+    await page.getByTestId('fingerprint-cancel').waitFor();
+    await assertNoChinese('fingerprint-running-en');
+    await shot('fingerprint-running');
+
+    await open('dark', 'fingerprint-history');
+    await page.getByTestId('fingerprint-screen').waitFor();
+    await page.getByTestId('fingerprint-tab-history').click();
+    await page.getByTestId('fingerprint-history').waitFor();
+    await page.getByTestId('fingerprint-verdict').waitFor();
+    await assertNoChinese('fingerprint-history-en');
+    await shot('fingerprint-history');
+
+    await open('dark', 'fingerprint-settings');
+    await page.getByTestId('fingerprint-screen').waitFor();
+    await page.getByTestId('fingerprint-tab-settings').click();
+    await page.getByTestId('fingerprint-settings').waitFor();
+    await page.getByText('Reference bank', { exact: true }).waitFor();
+    await assertNoChinese('fingerprint-settings-en');
+    await shot('fingerprint-settings');
+  } finally {
+    await page.close();
+  }
+}
+
 await mkdir(join(shots, 'roles'), { recursive: true });
 await mkdir(join(shots, 'stats'), { recursive: true });
 await mkdir(join(shots, 'fingerprint'), { recursive: true });
+await mkdir(join(shots, 'en'), { recursive: true });
 const server = await createServer({
   root: fileURLToPath(new URL('./', import.meta.url)),
   server: { host: '127.0.0.1', port: 0 },
@@ -2132,6 +2216,7 @@ try {
     await check(await browser.newPage(), url);
     await checkMobileTouch(browser, url);
     await checkFingerprint(browser, url);
+    await checkEnglish(browser, url);
     assert.deepEqual(errors, []);
     console.log('检查通过', shots);
   } finally {
