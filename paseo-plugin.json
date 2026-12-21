@@ -1,6 +1,7 @@
 {
   "id": "paseo-plus",
   "name": "Paseo Plus",
+  "description": "多主机会话树、团队看板、会话用量统计、自动配置注入、Worktree 目录管理与模型指纹检测。",
   "requirements": {
     "paseo": ">=0.21.3"
   },
