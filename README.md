@@ -87,7 +87,7 @@ paseo plugin update paseo-plus
 
 ## Configuration
 
-Open **Settings → Plugins → Paseo Plus** for sidebar, profile, shortcut and worktree settings. Open the **模型指纹** workbench and its **设置** tab for reference bank, scheduled check and alert settings.
+Open **Settings → Plugins → Paseo Plus** for sidebar, profile, shortcut and worktree settings. Open the **Model Fingerprint** workbench and its **Settings** tab for reference bank, scheduled check and alert settings.
 
 | Area | Setting | Default | Behavior |
 | --- | --- | --- | --- |
@@ -97,11 +97,11 @@ Open **Settings → Plugins → Paseo Plus** for sidebar, profile, shortcut and 
 | Paseo Plus | Sidebar shortcuts | Off | Enables single-key pin, archive-session and archive-workspace shortcuts when a sidebar session title has focus. Keys are configurable and device-local. |
 | Paseo Plus | Worktree in `.worktree/` | Off | Places new Git worktrees at `<repoRoot>/.worktree/<name>`. |
 | Paseo Plus | Add `.worktree/` to `.git/info/exclude` | On | Writes a local exclude entry without editing `.gitignore`; only active when in-project worktrees are enabled. |
-| Model Fingerprint · 设置 | 加载模式 | Online | Online primary/mirror/cache loading with fallback to the configured offline directory when online loading fails; offline mode uses only the local directory. |
-| Model Fingerprint · 设置 | 离线目录 | Empty | Local directory containing `unified_bank.json` and `shared_detector.bin`; includes a directory check action. |
-| Model Fingerprint · 设置 | 自动更新参考库 | On | Checks for reference bank updates daily; when off, only local cache is used. |
-| Model Fingerprint · 设置 | 启用定时体检 | Off | Runs standard three-round default-thinking checks at 6, 12 or 24 hour intervals (default 24h). Enabling runs due targets immediately, serially. Targets are multi-selected from Paseo models, profiles and external presets; deleted targets are marked missing. |
-| Model Fingerprint · 设置 | 静音系统通知 / 告警判定 | Unmuted; same-family downgrade and cross-family substitution | Scheduled runs raise alerts and unread badge counts for selected verdicts; muting suppresses system notifications but still counts unread alerts. |
+| Model Fingerprint · Settings | Loading mode | Online | Online primary/mirror/cache loading with fallback to the configured offline directory when online loading fails; offline mode uses only the local directory. |
+| Model Fingerprint · Settings | Offline directory | Empty | Local directory containing `unified_bank.json` and `shared_detector.bin`; includes a directory check action. |
+| Model Fingerprint · Settings | Automatically update reference bank | On | Checks for reference bank updates daily; when off, only local cache is used. |
+| Model Fingerprint · Settings | Enable scheduled checks | Off | Runs standard three-round default-thinking checks at 6, 12 or 24 hour intervals (default 24h). Enabling runs due targets immediately, serially. Targets are multi-selected from Paseo models, profiles and external presets; deleted targets are marked missing. |
+| Model Fingerprint · Settings | Mute system notifications / Alert verdicts | Unmuted; same-family downgrade and cross-family substitution | Scheduled runs raise alerts and unread badge counts for selected verdicts; muting suppresses system notifications but still counts unread alerts. |
 
 ## How it works & privacy
 
