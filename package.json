@@ -1,15 +1,22 @@
 {
   "name": "paseo-plus",
-  "private": true,
   "version": "0.2.0",
+  "description": "Multi-host session tree, team dashboard, session usage analytics, auto-profile injection, in-project worktrees, and model fingerprint detection.",
+  "license": "MIT",
+  "author": "YatsukiRenka",
+  "repository": "https://github.com/YatsukiRenka/paseo-plus",
   "files": [
     "paseo-plugin.json",
+    "LICENSE",
+    "OVERVIEW.md",
+    "OVERVIEW.*.md",
     "index.client.ts",
     "index.client.tsx",
     "index.server.ts",
     "client/",
     "server/",
-    "shared/"
+    "shared/",
+    "assets/"
   ],
   "scripts": {
     "test": "node --test test/*.test.ts",

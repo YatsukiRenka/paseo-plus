@@ -1,36 +1,177 @@
+<div align="center">
+
 # Paseo Plus
 
-Paseo Plus 是 Paseo 的插件，提供多主机会话管理、团队看板、会话用量统计、自动配置注入、Worktree 目录管理与模型指纹检测。
+Multi-host session tree, team dashboard, session usage analytics, auto-profile injection, in-project worktrees, and model fingerprint detection.
 
-- 要求 Paseo `>=0.21.3`。
-- 模型指纹检测依赖 `lmfpd-sdk`，需要 Node `>=22`。
+**English** | [简体中文](README.zh-CN.md)
 
-## 功能
+[![Version: v0.2.0](https://img.shields.io/badge/version-v0.2.0-2563eb?style=flat-square)](https://github.com/YatsukiRenka/paseo-plus/tags)
+[![Paseo: >=0.21.3](https://img.shields.io/badge/Paseo-%3E%3D0.21.3-2563eb?style=flat-square)](https://paseo.sh/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-64748b?style=flat-square)](LICENSE)
 
-- **多主机侧边栏会话树与团队看板**：支持主机、项目、工作区与子代理折叠，活动项上浮与置顶，桌面右键菜单与移动端长按归档菜单。
-- **实时会话与项目用量统计**：支持 Antigravity、Claude Code、Codex、OpenCode、Pi，提供会话输入框下方的用量胶囊。
-- **新建交互式会话自动配置文件注入与记忆**：通过 `auto-profile` 自动匹配并注入配置文件，同时记忆最近选择。
-- **侧边栏单键快捷键与 Worktree 目录放置**：快捷键默认关闭并可自定义；可选将新建 worktree 放入项目内 `.worktree/` 目录。
-- **模型指纹检测工作台**：基于 `lmfpd-sdk` / Dubias 参考库，支持 Paseo 已接入 Provider、模型与配置文件免密检测，以及外部 4 种协议 API 直测；提供 1/3 轮快捷切换、实时样本进度与 5 语种挑战展开、6 态统计判定、在线主源/镜像/本地缓存/自定义离线目录双保险参考库、历史比对与脱敏 JSON 导出，以及可选 6h/12h/24h 后台串行定时体检、异常通知与未读角标。
+</div>
 
-## 安全与隐私
+## Screenshots
 
-- 预设密钥只保存 `env:` 环境变量引用或 Windows CurrentUser DPAPI 密文。
-- 一次性外部 API Key 仅存在于本次检测内存中。
-- 导出内容与日志在落盘或输出前会脱敏。
-- `lmfpd-sdk` 运行时依赖通过 `paseo-plugin.json` 的 `build` 步骤安装。
+The interface is currently Simplified Chinese. All screenshots are rendered from synthetic offline demo fixtures and contain no real hostnames or user data.
 
-## 安装与更新
+**Sidebar session tree and team dashboard**
+
+![Sidebar session tree and team dashboard](assets/sidebar-dashboard.png)
+
+**Sidebar context menu**
+
+![Sidebar context menu](assets/sidebar-context-menu.png)
+
+**Session usage statistics**
+
+![Session usage statistics](assets/usage-stats.png)
+
+**Agent profiles view**
+
+![Agent profiles view](assets/profiles-view.png)
+
+**Model fingerprint workbench**
+
+![Model fingerprint workbench](assets/fingerprint-workbench.png)
+
+**Model fingerprint running progress**
+
+![Model fingerprint running progress](assets/fingerprint-running.png)
+
+**Model fingerprint history**
+
+![Model fingerprint history](assets/fingerprint-history.png)
+
+**Model fingerprint settings**
+
+![Model fingerprint settings](assets/fingerprint-settings.png)
+
+## Features
+
+- **Multi-host sidebar session tree and team dashboard:** fold hosts, projects, workspaces and subagents; sort active work first; pin session trees; use right-click menus on desktop and long-press archive menus on mobile.
+- **Team dashboard:** browse sessions grouped by host, project and workspace, filter by status, and inspect per-session usage summaries.
+- **Real-time session and project usage analytics:** read usage for Antigravity, Claude Code, Codex, OpenCode and Pi, and show the active session and project usage in the composer footer pills.
+- **Auto-profile injection and memory:** apply a default or last-selected agent profile to new interactive chats, show the active profile in the composer toolbar, and keep subagents, CLI runs and scheduled agents isolated.
+- **Sidebar shortcuts and in-project worktrees:** optionally enable single-key sidebar shortcuts for pinning and archive actions, and optionally place new Git worktrees under `<repo>/.worktree/` with a local `.git/info/exclude` entry.
+- **Model fingerprint workbench:** use `lmfpd-sdk` / Dubias to test Paseo provider models and profiles without keys or external APIs with four protocols; switch between one and three rounds, watch live sample progress, expand five-language challenges, review six statistical verdicts, use the online primary/mirror/local cache/custom offline reference bank, compare history, export redacted JSON, and run optional 6h/12h/24h serial scheduled checks with native notifications and an unread badge.
+
+## Overview
+
+| Specification | Value |
+| --- | --- |
+| Version | `0.2.0` |
+| Paseo requirement | `>=0.21.3` |
+| Node requirement | `>=22` |
+| Supported clients | Desktop, Web, iOS, Android |
+| Runtime dependencies | `lmfpd-sdk@^0.4.0` |
+| Build step | `npm ci --omit=dev --ignore-scripts` |
+| License | [MIT](LICENSE) |
+
+## Installation
+
+Requires Paseo `>=0.21.3`, plugins enabled on the host under **Settings → Plugins**, and Node `>=22` for model fingerprint detection. The Paseo build step installs `lmfpd-sdk` with `npm ci --omit=dev --ignore-scripts`.
+
+Install from Git:
 
 ```bash
-paseo plugin install git:https://github.com/YatsukiRenka/paseo-plus.git
+paseo plugin add git:YatsukiRenka/paseo-plus
+```
+
+Update an installed copy:
+
+```bash
 paseo plugin update paseo-plus
 ```
 
-## 本地开发
+## Configuration
+
+Open **Settings → Plugins → Paseo Plus** for sidebar, profile, shortcut and worktree settings. Open the **模型指纹** workbench and its **设置** tab for reference bank, scheduled check and alert settings.
+
+| Area | Setting | Default | Behavior |
+| --- | --- | --- | --- |
+| Paseo Plus | Auto-profile injection | On | Applies the default or last-selected profile to new interactive chats. Manual selector choices remain available. |
+| Paseo Plus | Default profile | Last manually selected profile | Chooses the host profile used for new chats. With no remembered profile or a deleted target, no default is applied. |
+| Paseo Plus | Collapse defaults | Device-local | Sets default collapsed state for subagents, hosts and projects in the sidebar and dashboard. |
+| Paseo Plus | Sidebar shortcuts | Off | Enables single-key pin, archive-session and archive-workspace shortcuts when a sidebar session title has focus. Keys are configurable and device-local. |
+| Paseo Plus | Worktree in `.worktree/` | Off | Places new Git worktrees at `<repoRoot>/.worktree/<name>`. |
+| Paseo Plus | Add `.worktree/` to `.git/info/exclude` | On | Writes a local exclude entry without editing `.gitignore`; only active when in-project worktrees are enabled. |
+| Model Fingerprint · 设置 | 加载模式 | Online | Online primary/mirror/cache loading with fallback to the configured offline directory when online loading fails; offline mode uses only the local directory. |
+| Model Fingerprint · 设置 | 离线目录 | Empty | Local directory containing `unified_bank.json` and `shared_detector.bin`; includes a directory check action. |
+| Model Fingerprint · 设置 | 自动更新参考库 | On | Checks for reference bank updates daily; when off, only local cache is used. |
+| Model Fingerprint · 设置 | 启用定时体检 | Off | Runs standard three-round default-thinking checks at 6, 12 or 24 hour intervals (default 24h). Enabling runs due targets immediately, serially. Targets are multi-selected from Paseo models, profiles and external presets; deleted targets are marked missing. |
+| Model Fingerprint · 设置 | 静音系统通知 / 告警判定 | Unmuted; same-family downgrade and cross-family substitution | Scheduled runs raise alerts and unread badge counts for selected verdicts; muting suppresses system notifications but still counts unread alerts. |
+
+## How it works & privacy
+
+The client contributes the sidebar session tree, team dashboard, composer profile control and usage pills, and the fingerprint workbench. The server registers hooks for new interactive chat profile injection (`agent.create.before`) and worktree placement (`worktree.create.before`), plus local usage parsing and fingerprint RPC handlers.
+
+Local files read and written by the plugin live under `<PASEO_HOME>/plugin-data/paseo-plus/` (when `PASEO_HOME` is unset, `<PASEO_HOME>` is `~/.paseo`):
+
+- `auto-profile.json` stores the remembered last selected profile ID. A legacy `plugin-data/auto-profile/state.json` is read as a fallback.
+- `fingerprint/presets.json` stores external API presets; `fingerprint/history.json` stores detection history; `fingerprint/state.json` stores unread count, last alert time and scheduled run metadata; `fingerprint/bank-cache.bin` stores the `lmfpd-sdk` reference bank cache; `fingerprint/sandbox/` is the fixed working directory for Paseo fingerprint probe agents.
+- Host plugin settings (auto-profile, disclosure, sidebar shortcuts, worktree placement and fingerprint settings) are stored through Paseo's settings API.
+
+Usage analytics reads local session logs without modifying them:
+
+- Pi: `PI_CODING_AGENT_DIR` or `~/.pi/agent/sessions`
+- Codex: `CODEX_HOME` or `~/.codex/sessions`
+- Claude Code: `CLAUDE_CONFIG_DIR` or `~/.claude/projects`
+- Antigravity: `~/.gemini/antigravity-cli/conversations/<session-id>.db`
+- OpenCode: `$XDG_DATA_HOME/opencode/opencode.db` or `~/.local/share/opencode/opencode.db`
+
+Profile inference also reads Paseo agent launch records under `<PASEO_HOME>/agents/`. The worktree hook only changes the worktree target path to `<repoRoot>/.worktree/<name>` and optionally appends `.worktree/` to `.git/info/exclude`.
+
+Outbound network access:
+
+- Model fingerprint reference bank download uses the default `lmfpd-sdk` URLs `https://lm.ikale.io/data/` and `https://cdn.jsdmirror.com/npm/lmfpd-data@latest/` when online mode is used. Offline mode makes no reference bank requests. A user-configured offline directory is read locally.
+- External API fingerprint runs and automatic protocol probes send requests only to the configured API Base URL. Paseo fingerprint targets run through Paseo background agents instead of direct provider calls.
+- The plugin sends no telemetry or other outbound data. Notifications are sent through Paseo's notification API.
+
+Credentials and privacy:
+
+- Saved preset keys are stored only as `env:` environment variable references or Windows CurrentUser DPAPI ciphertext (`ProtectedData`, plaintext passed over stdin). The client never receives ciphertext.
+- One-off external API keys live only in memory for the run and are cleared after the run is queued. Preset Base URLs reject embedded credentials, query strings and fragments.
+- History, exports and error messages are redacted before persistence, display or JSON export. Export uses `stripSecrets`, and short API keys are applied only to targeted text fields rather than structural metadata.
+- Paseo plugins run as trusted code with access to the host. `lmfpd-sdk` runtime dependency installation is performed by the Paseo build step `npm ci --omit=dev --ignore-scripts`.
+
+## Known limitations
+
+- **Paseo fingerprint mode caveat:** Paseo targets run through Paseo coding agents, which carry their own system prompts and tool environment even with tools denied. Their output distribution may differ from direct API calls, so confidence is lower than direct external API testing.
+- **Statistical ranking only:** fingerprint verdicts are closed-set statistical rankings against the Dubias reference bank, not cryptographic proof of model identity. Models outside the reference bank cannot be identified reliably.
+- **Windows-only DPAPI:** encrypted preset storage uses Windows CurrentUser DPAPI. On non-Windows platforms only `env:` references or one-off external API keys are available.
+- **Composer draft visibility:** composer controls mount when the model menu is opened, and Paseo's composer API does not expose a draft's `systemPrompt` or built-in picker selection before sending. Opening the menu initializes profile defaults on mobile and compact drafts; built-in picker selections appear after the first message.
+- **Simplified Chinese UI:** all plugin interface text and the model fingerprint workbench are currently Simplified Chinese only.
+
+## Development
+
+From the project directory:
 
 ```bash
 npm run typecheck
 npm test
 npm --prefix dev run capture
 ```
+
+Install the local folder once, then reload it after edits:
+
+```bash
+paseo plugin install <absolute-path>
+paseo plugin reload paseo-plus
+```
+
+Paseo compiles the plugin and provides host libraries. Development dependencies support local checks, tests and screenshot capture. Tests store temporary data in `.temp/`, and capture screenshots are written to `.temp/details-check/`.
+
+```text
+assets/    Documentation screenshots
+client/    Sidebar, dashboard, composer controls, settings and fingerprint workbench
+server/    Usage parsers, hooks, storage and fingerprint runtime
+shared/    Settings, RPC contracts and pure helpers
+test/      Unit and regression tests
+dev/       Preview stubs, fixtures and Playwright capture scripts
+```
+
+## License
+
+MIT © 2026 YatsukiRenka. See [LICENSE](LICENSE).
