@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { PaseoApi } from "@getpaseo/client";
 import type {
   PluginHandlerContext,
   PluginServerContext,
@@ -63,6 +62,8 @@ import {
 import { FingerprintStore, toPresetView } from "./fingerprint-store.ts";
 
 class MissingTargetError extends Error {}
+
+type PaseoApi = PluginHandlerContext["paseo"];
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

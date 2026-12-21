@@ -1,11 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { resolve as resolvePath } from "node:path";
-import type {
-  PaseoAgentConfig,
-  PaseoAgentCreateOptions,
-  PaseoAgentRunResult,
-  PaseoApi,
-} from "@getpaseo/client";
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type {
   ChallengeLanguage,
   PaseoModelTarget,
@@ -27,6 +22,13 @@ import type {
 } from "./fingerprint-sdk.ts";
 
 export type { ExecutorContext, ExecutorResult };
+
+type PaseoApi = PluginHandlerContext["paseo"];
+type PaseoAgentCreateOptions = Parameters<PaseoApi["agents"]["create"]>[0];
+type PaseoAgentConfig = PaseoAgentCreateOptions["config"];
+type PaseoAgentRunResult = Awaited<
+  ReturnType<Awaited<ReturnType<PaseoApi["agents"]["create"]>>["waitForFinish"]>
+>;
 
 export const PROBE_LABELS = { "paseo-plus-fingerprint": "1" } as const;
 
