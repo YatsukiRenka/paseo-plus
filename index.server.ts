@@ -11,6 +11,7 @@ import { createPiParser } from "./server/usage-pi.ts";
 import { handleAgentCreateBefore } from "./server/auto-profile-hook.ts";
 import { AutoProfileStateStore } from "./server/auto-profile-store.ts";
 import { handleWorktreeCreateBefore } from "./server/worktree-placement-hook.ts";
+import { registerFingerprint } from "./server/fingerprint.ts";
 import { inferProfilesRpc } from "./shared/infer-rpc.ts";
 import { usageRpc } from "./shared/usage-rpc.ts";
 import { METADATA_DRAFT_KEY, parseAgentProfiles } from "./shared/auto-profile.ts";
@@ -51,6 +52,7 @@ export default function contribute(server: PluginServerContext) {
   });
   const settings = server.registerSettings(autoProfileSettings);
   const worktreePlacement = server.registerSettings(worktreePlacementSettings);
+  const fingerprint = registerFingerprint(server, { paseoHome });
   const state = new AutoProfileStateStore(paseoHome);
   server.handle(getAutoProfileStateRpc, () => state.get());
   server.handle(setLastSelectedProfileRpc, ({ profileId }) => state.setLastSelectedProfileId(profileId));
@@ -80,6 +82,7 @@ export default function contribute(server: PluginServerContext) {
   return async () => {
     removeHook();
     removeWorktreeHook();
+    await fingerprint();
     await state.close();
   };
 }

@@ -43,6 +43,27 @@ export const worktreePlacementSettings = defineSettings({
 
 export type WorktreePlacementSettings = z.infer<typeof worktreePlacementSettings.schema>;
 
+export const fingerprintSettings = defineSettings({
+  id: "fingerprint",
+  scope: "host",
+  version: 1,
+  schema: z.object({
+    favorites: z.array(z.string().min(1).max(512)).max(200).default([]),
+    bankMode: z.enum(["online", "offline"]).default("online"),
+    bankOfflineDir: z.string().max(1024).default(""),
+    bankAutoUpdate: z.boolean().default(true),
+    scheduleEnabled: z.boolean().default(false),
+    scheduleIntervalHours: z.union([z.literal(6), z.literal(12), z.literal(24)]).default(24),
+    scheduleTargetKeys: z.array(z.string().min(1).max(512)).max(50).default([]),
+    alertsMuted: z.boolean().default(false),
+    alertVerdicts: z
+      .array(z.enum(["same_family_downgrade", "cross_family_substitution", "not_model"]))
+      .default(["same_family_downgrade", "cross_family_substitution"]),
+  }),
+});
+
+export type FingerprintSettings = z.infer<typeof fingerprintSettings.schema>;
+
 export const shortcutKeySchema = z.string().max(1).regex(/^[a-z0-9]?$/);
 
 type ShortcutKeyValues = { pin: string; archiveSession: string; archiveWorkspace: string };

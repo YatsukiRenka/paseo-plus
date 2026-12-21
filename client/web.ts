@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 import { useSyncExternalStore, type KeyboardEvent } from "react";
 import { Platform, type ViewProps } from "react-native";
 import type { SidebarShortcutsSettings } from "../shared/settings";
@@ -27,6 +28,21 @@ function subscribeHoverNone(onStoreChange: () => void) {
 
 export function useCanHoverActions() {
   return useSyncExternalStore(subscribeHoverNone, canHoverActions);
+}
+
+export function downloadJson(fileName: string, json: string): boolean {
+  if (Platform.OS !== "web") return false;
+  const blob = new Blob([json], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  return true;
 }
 
 export function rowFocus(setFocused: (value: boolean) => void) {

@@ -1,4 +1,15 @@
 import type { PluginAgentSnapshot, PluginTheme, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
+import type {
+  BankStatus,
+  DetectionRecord,
+  PaseoModelTarget,
+  PresetView,
+  ProfileTarget,
+  RunView,
+  SchedulerStatus,
+  TargetSnapshot,
+  VerdictCode,
+} from "../shared/fingerprint-schema";
 import type { LaunchRecord } from "../shared/match";
 import type { UsageResult, UsageStats } from "../shared/usage";
 
@@ -239,4 +250,627 @@ if (scenario === "hosts") {
     otherAgent("layout", "第二主机布局", otherMain, "running"),
     otherAgent("30000000-0000-4000-8000-000000000004", "第二主机子会话", otherSub, "idle", "layout"),
   );
+}
+
+// 模型指纹预览数据
+
+const fpMinutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString();
+const fpFixedDate = (year: number, month: number, day: number, hour = 12, minute = 0) =>
+  new Date(year, month - 1, day, hour, minute).toISOString();
+
+export const fingerprintPromptZh = "请写出 100 个 1 到 100 之间的互不相同的整数，用逗号分隔，不要添加解释或标题。";
+export const fingerprintPromptEn = "Write 100 distinct integers between 1 and 100, separated by commas. Do not include explanations or headings.";
+export const fingerprintPromptJa = "1 から 100 までの異なる整数を 100 個、カンマ区切りで書いてください。説明や見出しは不要です。";
+export const fingerprintPromptKo = "1부터 100까지의 서로 다른 정수 100개를 쉼표로 구분해 쓰세요. 설명이나 제목은 넣지 마세요.";
+export const fingerprintPromptFr = "Écrivez 100 entiers distincts entre 1 et 100, séparés par des virgules. N'ajoutez aucune explication.";
+
+function fpNumbers(seed: number): number[] {
+  const values: number[] = [];
+  for (let index = 0; index < 100; index += 1) {
+    values.push(((index * 37 + seed * 11) % 100) + 1);
+  }
+  return values;
+}
+
+function fpSample(index: number, language: "zh" | "en" | "ja", prompt: string, seed: number, overrides: Partial<{
+  state: DetectionRecord["samples"][number]["state"];
+  count: number;
+  first_byte_ms: number | null;
+  duration_ms: number | null;
+  response_model: string | null;
+  error: string | null;
+  raw_text: string;
+  parsed: number[];
+}> = {}): DetectionRecord["samples"][number] {
+  const parsed = fpNumbers(seed);
+  return {
+    index,
+    state: "complete",
+    count: 100,
+    expected_count: 100,
+    first_byte_ms: [420, 510, 490][index] ?? 460,
+    duration_ms: [1800, 2100, 1900][index] ?? 1800,
+    response_model: "gpt-4o-2024-11-20",
+    error: null,
+    language,
+    prompt,
+    raw_text: parsed.join(", "),
+    parsed,
+    ...overrides,
+  };
+}
+
+function fpProgress(sample: DetectionRecord["samples"][number]): NonNullable<RunView["samples"]>[number] {
+  return {
+    index: sample.index,
+    state: sample.state,
+    count: sample.count,
+    expected_count: sample.expected_count,
+    first_byte_ms: sample.first_byte_ms,
+    duration_ms: sample.duration_ms,
+    response_model: sample.response_model,
+    error: sample.error,
+    language: sample.language,
+    prompt: sample.prompt,
+  };
+}
+
+export const fingerprintModels: PaseoModelTarget[] = [
+  {
+    key: "paseo:claude/claude-sonnet-4-5",
+    provider: "claude",
+    providerLabel: "claude",
+    providerStatus: "ready",
+    enabled: true,
+    model: "claude-sonnet-4-5",
+    modelLabel: "Claude Sonnet 4.5",
+    aliases: ["claude-sonnet-4-5-latest"],
+    thinkingOptions: [
+      { id: "low", label: "低", isDefault: false },
+      { id: "high", label: "高", isDefault: true },
+    ],
+    lowThinkingId: "low",
+  },
+  {
+    key: "paseo:claude/claude-opus-4-1",
+    provider: "claude",
+    providerLabel: "claude",
+    providerStatus: "ready",
+    enabled: true,
+    model: "claude-opus-4-1",
+    modelLabel: "Claude Opus 4.1",
+    aliases: [],
+    thinkingOptions: [{ id: "high", label: "高", isDefault: true }],
+    lowThinkingId: null,
+  },
+  {
+    key: "paseo:codex/gpt-5",
+    provider: "codex",
+    providerLabel: "codex",
+    providerStatus: "loading",
+    enabled: true,
+    model: "gpt-5",
+    modelLabel: "GPT-5",
+    aliases: [],
+    thinkingOptions: [
+      { id: "low", label: "低", isDefault: false },
+      { id: "high", label: "高", isDefault: true },
+    ],
+    lowThinkingId: "low",
+  },
+];
+
+export const fingerprintProfiles: ProfileTarget[] = [
+  {
+    key: "profile:design",
+    profileId: "design",
+    name: "界面设计",
+    provider: "codex",
+    model: "gpt-5",
+    resolvedModel: "gpt-5",
+    thinkingOptionId: "high",
+    error: null,
+  },
+  {
+    key: "profile:review",
+    profileId: "review",
+    name: "质量审查",
+    provider: "claude",
+    model: "sonnet",
+    resolvedModel: "claude-sonnet-4-5",
+    thinkingOptionId: null,
+    error: null,
+  },
+  {
+    key: "profile:docs",
+    profileId: "docs",
+    name: "文档编辑",
+    provider: "codex",
+    model: "gpt-5-mini",
+    resolvedModel: "gpt-5-mini",
+    thinkingOptionId: null,
+    error: null,
+  },
+];
+
+export const fingerprintPresets: PresetView[] = [
+  {
+    id: "official",
+    key: "preset:official",
+    name: "官方生产 API",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o",
+    api: "auto",
+    detectedApi: "responses",
+    claimedModel: "gpt-4o",
+    effort: "",
+    secret: { kind: "env", name: "OPENAI_API_KEY" },
+    updatedAt: fpMinutesAgo(180),
+  },
+  {
+    id: "local",
+    key: "preset:local",
+    name: "本地网关",
+    baseUrl: "http://127.0.0.1:8080/v1",
+    model: "qwen-max",
+    api: "chat_completions",
+    detectedApi: null,
+    claimedModel: "",
+    effort: "",
+    secret: { kind: "dpapi" },
+    updatedAt: fpMinutesAgo(300),
+  },
+];
+
+export function fingerprintTargetsSnapshot() {
+  return {
+    models: fingerprintModels.map(model => ({ ...model, aliases: [...model.aliases], thinkingOptions: model.thinkingOptions.map(option => ({ ...option })) })),
+    profiles: fingerprintProfiles.map(profile => ({ ...profile })),
+    presets: fingerprintPresets.map(preset => ({ ...preset, secret: { ...preset.secret } })),
+    providersLoading: false,
+    error: null,
+    capabilities: { dpapi: true },
+  };
+}
+
+export const fingerprintSettingsValues = {
+  favorites: ["paseo:claude/claude-sonnet-4-5", "preset:official"],
+  bankMode: "online" as const,
+  bankOfflineDir: "/path/to/bank",
+  bankAutoUpdate: true,
+  scheduleEnabled: true,
+  scheduleIntervalHours: 24 as const,
+  scheduleTargetKeys: ["paseo:claude/claude-sonnet-4-5", "preset:official", "preset:old-preset"],
+  alertsMuted: true,
+  alertVerdicts: ["same_family_downgrade", "cross_family_substitution"] as ("same_family_downgrade" | "cross_family_substitution" | "not_model")[],
+};
+
+export const fingerprintBankReady: BankStatus = {
+  state: "ready",
+  mode: "online",
+  sourceKind: "cache",
+  builtAt: fpFixedDate(2026, 12, 1, 12, 0),
+  cacheUpdatedAt: fpFixedDate(2026, 12, 20, 18, 0),
+  offlineDir: "/path/to/bank",
+  autoUpdate: true,
+  refreshing: false,
+  error: null,
+  sources: ["remote", "mirror", "cache"],
+};
+
+export const fingerprintBankError: BankStatus = {
+  ...fingerprintBankReady,
+  state: "error",
+  sourceKind: null,
+  builtAt: null,
+  cacheUpdatedAt: null,
+  error: "在线加载参考库失败，且未配置离线目录",
+};
+
+export const fingerprintScheduler: SchedulerStatus = {
+  enabled: true,
+  intervalHours: 24,
+  running: false,
+  waitingForHost: false,
+  nextDueAt: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
+  targets: [
+    {
+      key: "paseo:claude/claude-sonnet-4-5",
+      label: "claude / claude-sonnet-4-5",
+      missing: false,
+      lastRunAt: fpMinutesAgo(5),
+      lastVerdict: "cross_family_substitution",
+    },
+    {
+      key: "preset:official",
+      label: "官方生产 API",
+      missing: false,
+      lastRunAt: fpMinutesAgo(120),
+      lastVerdict: "match",
+    },
+    {
+      key: "preset:old-preset",
+      label: null,
+      missing: true,
+      lastRunAt: null,
+      lastVerdict: null,
+    },
+  ],
+};
+
+export const fingerprintPaseoTarget: TargetSnapshot = {
+  key: "paseo:claude/claude-sonnet-4-5",
+  kind: "paseo",
+  label: "claude / claude-sonnet-4-5",
+  provider: "claude",
+  model: "claude-sonnet-4-5",
+  claimedModel: "claude-sonnet-4-5",
+  endpoint: null,
+  api: null,
+};
+
+const fpPresetTarget: TargetSnapshot = {
+  key: "preset:official",
+  kind: "preset",
+  label: "官方生产 API",
+  provider: null,
+  model: "gpt-4o",
+  claimedModel: "gpt-4o",
+  endpoint: "https://api.openai.com/v1",
+  api: "responses",
+};
+
+const fpProfileTarget: TargetSnapshot = {
+  key: "profile:design",
+  kind: "profile",
+  label: "界面设计",
+  provider: "codex",
+  model: "gpt-5",
+  claimedModel: "gpt-5",
+  endpoint: null,
+  api: null,
+};
+
+const fpCrossTop: NonNullable<DetectionRecord["analysis"]>["top"] = [
+  { model: "gpt-4o", display_name: "GPT-4o", family: "openai", family_name: "OpenAI", score: 0.94, probability: 0.914 },
+  { model: "gpt-4o-mini", display_name: "GPT-4o mini", family: "openai", family_name: "OpenAI", score: 0.71, probability: 0.052 },
+  { model: "gpt-4.1", display_name: "GPT-4.1", family: "openai", family_name: "OpenAI", score: 0.63, probability: 0.014 },
+  { model: "o4-mini", display_name: "o4-mini", family: "openai", family_name: "OpenAI", score: 0.58, probability: 0.008 },
+  { model: "claude-haiku-4-5", display_name: "Claude Haiku 4.5", family: "anthropic", family_name: "Anthropic", score: 0.44, probability: 0.005 },
+  { model: "claude-sonnet-4-5", display_name: "Claude Sonnet 4.5", family: "anthropic", family_name: "Anthropic", score: 0.32, probability: 0.004 },
+  { model: "gemini-2.5-pro", display_name: "Gemini 2.5 Pro", family: "google", family_name: "Google", score: 0.28, probability: 0.002 },
+  { model: "llama-4-maverick", display_name: "Llama 4 Maverick", family: "meta", family_name: "Meta", score: 0.24, probability: 0.0005 },
+  { model: "deepseek-v3", display_name: "DeepSeek V3", family: "deepseek", family_name: "DeepSeek", score: 0.18, probability: 0.0003 },
+  { model: "mistral-large", display_name: "Mistral Large", family: "mistral", family_name: "Mistral", score: 0.12, probability: 0.0002 },
+];
+
+const fpCrossSamples = [
+  fpSample(0, "zh", fingerprintPromptZh, 3),
+  fpSample(1, "en", fingerprintPromptEn, 7),
+  fpSample(2, "ja", fingerprintPromptJa, 11),
+];
+
+export const fingerprintCrossRecord: DetectionRecord = {
+  id: "rec-cross",
+  version: 1,
+  trigger: "scheduled",
+  createdAt: fpMinutesAgo(5),
+  finishedAt: fpMinutesAgo(5),
+  target: fingerprintPaseoTarget,
+  options: { count: 3, effort: "", stream: true, timeoutSec: 300 },
+  status: "completed",
+  error: null,
+  bankBuiltAt: fpFixedDate(2026, 12, 1, 12, 0),
+  samples: fpCrossSamples,
+  analysis: {
+    decision: "scored",
+    prediction: "gpt-4o",
+    prediction_name: "GPT-4o",
+    family_prediction: "openai",
+    family_prediction_name: "OpenAI",
+    probability: 0.914,
+    probability_status: "reference_calibrated",
+    used_outputs: 3,
+    diagnostics: [
+      { index: 0, parsed_numbers: 100, minimum_numbers: 100, accepted: true, raw_out_of_range_count: 0 },
+      { index: 1, parsed_numbers: 100, minimum_numbers: 100, accepted: true, raw_out_of_range_count: 0 },
+      { index: 2, parsed_numbers: 100, minimum_numbers: 100, accepted: true, raw_out_of_range_count: 0 },
+    ],
+    sequence: { autocorrelation: 0.18, small_step_share: 0.72, model_like: true },
+    evidence: { label: "统计匹配", reason: "与参考分布相近", method: "dubias-closed-set" },
+    top: fpCrossTop,
+  },
+  verdict: {
+    code: "cross_family_substitution",
+    reason: "cross_family",
+    claimed: "claude-sonnet-4-5",
+    claimedEntry: { model: "claude-sonnet-4-5", display_name: "Claude Sonnet 4.5", family: "anthropic", family_name: "Anthropic" },
+    top: { model: "gpt-4o", display_name: "GPT-4o", family: "openai", family_name: "OpenAI", probability: 0.914 },
+    responseModels: ["gpt-4o-2024-11-20"],
+    responseModelMismatch: true,
+  },
+  comparison: {
+    previousId: "rec-old",
+    previousAt: fpMinutesAgo(1440),
+    previousVerdict: "match",
+    previousPrediction: "claude-sonnet-4-5",
+    verdictChanged: true,
+    predictionChanged: true,
+  },
+  alert: { raised: true, notification: "sent" },
+};
+
+const fpMatchTop = fpCrossTop.map(entry =>
+  entry.model === "gpt-4o" ? { ...entry, score: 0.97, probability: 0.962 } : entry);
+
+export const fingerprintMatchRecord: DetectionRecord = {
+  ...fingerprintCrossRecord,
+  id: "rec-match",
+  trigger: "manual",
+  createdAt: fpMinutesAgo(120),
+  finishedAt: fpMinutesAgo(120),
+  target: fpPresetTarget,
+  options: { count: 3, effort: "", stream: true, timeoutSec: 120 },
+  analysis: {
+    ...fingerprintCrossRecord.analysis!,
+    prediction: "gpt-4o",
+    prediction_name: "GPT-4o",
+    probability: 0.962,
+    top: fpMatchTop,
+  },
+  verdict: {
+    code: "match",
+    reason: "top_matches_claimed",
+    claimed: "gpt-4o",
+    claimedEntry: { model: "gpt-4o", display_name: "GPT-4o", family: "openai", family_name: "OpenAI" },
+    top: { model: "gpt-4o", display_name: "GPT-4o", family: "openai", family_name: "OpenAI", probability: 0.962 },
+    responseModels: ["gpt-4o"],
+    responseModelMismatch: false,
+  },
+  comparison: null,
+  alert: { raised: false, notification: null },
+};
+
+export const fingerprintFailedRecord: DetectionRecord = {
+  ...fingerprintCrossRecord,
+  id: "rec-failed",
+  trigger: "manual",
+  createdAt: fpMinutesAgo(1440),
+  finishedAt: fpMinutesAgo(1440),
+  target: fpProfileTarget,
+  options: { count: 3, effort: "", stream: true, timeoutSec: 300 },
+  status: "failed",
+  error: "连接超时",
+  samples: [fpSample(0, "zh", fingerprintPromptZh, 5, {
+    state: "failed",
+    count: 0,
+    first_byte_ms: null,
+    duration_ms: null,
+    response_model: null,
+    error: "连接超时",
+    raw_text: "",
+    parsed: [],
+  })],
+  analysis: null,
+  verdict: null,
+  comparison: null,
+  alert: { raised: false, notification: null },
+};
+
+export const fingerprintRecords: DetectionRecord[] = [
+  fingerprintCrossRecord,
+  fingerprintMatchRecord,
+  fingerprintFailedRecord,
+];
+
+export const fingerprintRunningView: RunView = {
+  runId: "run-running",
+  trigger: "manual",
+  target: fingerprintPaseoTarget,
+  options: { count: 3, effort: "", stream: true, timeoutSec: 300 },
+  state: "running",
+  phase: "sampling",
+  queuedAt: fpMinutesAgo(0.2),
+  startedAt: fpMinutesAgo(0.15),
+  finishedAt: null,
+  samples: [
+    {
+      index: 0, state: "complete", count: 100, expected_count: 100, first_byte_ms: 420, duration_ms: 1800,
+      response_model: "gpt-4o", error: null, language: "zh", prompt: fingerprintPromptZh,
+    },
+    {
+      index: 1, state: "streaming", count: 48, expected_count: 100, first_byte_ms: 510, duration_ms: null,
+      response_model: null, error: null, language: "en", prompt: fingerprintPromptEn,
+    },
+    {
+      index: 2, state: "waiting", count: 0, expected_count: 100, first_byte_ms: null, duration_ms: null,
+      response_model: null, error: null, language: "ja", prompt: fingerprintPromptJa,
+    },
+  ],
+  recordId: null,
+  verdict: null,
+  error: null,
+};
+
+export const fingerprintResultView: RunView = {
+  runId: "run-result",
+  trigger: "scheduled",
+  target: fingerprintPaseoTarget,
+  options: { count: 3, effort: "", stream: true, timeoutSec: 300 },
+  state: "completed",
+  phase: null,
+  queuedAt: fpMinutesAgo(5),
+  startedAt: fpMinutesAgo(5),
+  finishedAt: fpMinutesAgo(5),
+  samples: fpCrossSamples.map(fpProgress),
+  recordId: "rec-cross",
+  verdict: "cross_family_substitution",
+  error: null,
+};
+
+function fpTargetEntity(target: TargetSnapshot) {
+  const claimed = target.claimedModel || target.model;
+  const family = claimed.toLowerCase().includes("gpt")
+    ? { family: "openai", family_name: "OpenAI" }
+    : claimed.toLowerCase().includes("claude")
+      ? { family: "anthropic", family_name: "Anthropic" }
+      : { family: "custom", family_name: "Custom" };
+  const display = claimed === "gpt-4o" ? "GPT-4o"
+    : claimed === "claude-sonnet-4-5" ? "Claude Sonnet 4.5"
+      : claimed;
+  return { model: claimed, display_name: display, ...family };
+}
+
+export function fingerprintRecordForVerdict(
+  code: VerdictCode,
+  target: TargetSnapshot,
+  options: DetectionRecord["options"],
+  trigger: "manual" | "scheduled",
+): DetectionRecord {
+  const base: DetectionRecord = JSON.parse(JSON.stringify(fingerprintCrossRecord));
+  const id = `rec-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const claimed = fpTargetEntity(target);
+  const created = new Date().toISOString();
+  const topFor = (entry: ReturnType<typeof fpTargetEntity>, score: number, probability: number) => ({
+    ...entry,
+    score,
+    probability,
+  });
+  let verdict = base.verdict!;
+  let analysis = base.analysis!;
+  if (code === "match") {
+    const top = topFor(claimed, 0.97, 0.952);
+    analysis = {
+      ...analysis,
+      decision: "scored",
+      prediction: claimed.model,
+      prediction_name: claimed.display_name,
+      family_prediction: claimed.family,
+      family_prediction_name: claimed.family_name,
+      probability: 0.952,
+      probability_status: "reference_calibrated",
+      top: [top, ...fpCrossTop.filter(entry => entry.model !== claimed.model)].slice(0, 10),
+    };
+    verdict = {
+      code,
+      reason: "top_matches_claimed",
+      claimed: claimed.model,
+      claimedEntry: claimed,
+      top: { ...top },
+      responseModels: [claimed.model],
+      responseModelMismatch: false,
+    };
+  } else if (code === "same_family_downgrade") {
+    const other = claimed.family === "anthropic"
+      ? { model: "claude-haiku-4-5", display_name: "Claude Haiku 4.5", family: "anthropic", family_name: "Anthropic" }
+      : { model: "gpt-4o-mini", display_name: "GPT-4o mini", family: claimed.family, family_name: claimed.family_name };
+    const top = topFor(other, 0.74, 0.73);
+    analysis = {
+      ...analysis,
+      decision: "scored",
+      prediction: other.model,
+      prediction_name: other.display_name,
+      family_prediction: other.family,
+      family_prediction_name: other.family_name,
+      probability: 0.73,
+      probability_status: "reference_calibrated",
+      top: [top, ...fpCrossTop.filter(entry => entry.model !== other.model)].slice(0, 10),
+    };
+    verdict = {
+      code,
+      reason: "same_family_other_model",
+      claimed: claimed.model,
+      claimedEntry: claimed,
+      top: { ...top },
+      responseModels: [claimed.model],
+      responseModelMismatch: false,
+    };
+  } else if (code === "out_of_bank") {
+    const top = topFor({ model: "gpt-4o", display_name: "GPT-4o", family: "openai", family_name: "OpenAI" }, 0.66, 0.6);
+    analysis = {
+      ...analysis,
+      decision: "scored",
+      prediction: "gpt-4o",
+      prediction_name: "GPT-4o",
+      family_prediction: "openai",
+      family_prediction_name: "OpenAI",
+      probability: 0.6,
+      probability_status: "reference_calibrated",
+      top: fpCrossTop,
+    };
+    verdict = {
+      code,
+      reason: "claimed_not_in_bank",
+      claimed: claimed.model,
+      claimedEntry: null,
+      top: { ...top },
+      responseModels: [],
+      responseModelMismatch: false,
+    };
+  } else if (code === "insufficient_evidence") {
+    const top = topFor(claimed, 0.5, 0.34);
+    analysis = {
+      ...analysis,
+      decision: "scored",
+      prediction: claimed.model,
+      prediction_name: claimed.display_name,
+      family_prediction: claimed.family,
+      family_prediction_name: claimed.family_name,
+      probability: null,
+      probability_status: "unavailable",
+      top: fpCrossTop.map(entry => ({ ...entry, probability: entry.model === claimed.model ? 0.34 : entry.probability })),
+    };
+    verdict = {
+      code,
+      reason: "uncalibrated",
+      claimed: claimed.model,
+      claimedEntry: claimed,
+      top: { model: top.model, display_name: top.display_name, family: top.family, family_name: top.family_name, probability: null },
+      responseModels: [],
+      responseModelMismatch: false,
+    };
+  } else if (code === "not_model") {
+    analysis = {
+      ...analysis,
+      decision: "not_model",
+      prediction: "",
+      prediction_name: "",
+      family_prediction: "",
+      family_prediction_name: "",
+      probability: null,
+      probability_status: "unavailable",
+      sequence: { autocorrelation: 0.91, small_step_share: 0.08, model_like: false },
+      top: [],
+    };
+    verdict = {
+      code,
+      reason: "non_model_sequence",
+      claimed: claimed.model,
+      claimedEntry: claimed,
+      top: null,
+      responseModels: [],
+      responseModelMismatch: false,
+    };
+  } else {
+    verdict = { ...base.verdict!, code: "cross_family_substitution", reason: "cross_family", claimed: claimed.model };
+    analysis = { ...base.analysis!, probability: 0.914 };
+  }
+  return {
+    ...base,
+    id,
+    trigger,
+    createdAt: created,
+    finishedAt: created,
+    target: { ...target },
+    options: { ...options },
+    status: "completed",
+    error: null,
+    samples: code === "not_model"
+      ? base.samples.map(sample => ({ ...sample, parsed: [], count: 0, raw_text: "抱歉，我无法完成该请求。" }))
+      : base.samples,
+    analysis,
+    verdict,
+    comparison: null,
+    alert: { raised: false, notification: null },
+  };
 }

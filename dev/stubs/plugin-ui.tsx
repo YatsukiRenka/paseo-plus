@@ -1,17 +1,28 @@
 import { icons } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { createPortal } from 'react-dom';
+import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 import type { ComposerPillProps, IconProps, ModalContentProps, ModalProps, SidebarRowProps, PluginProviderIconProps, SelectProps,
   SettingsRowProps, SettingsSectionProps, SettingsSelectProps, SettingsSwitchProps, ToastApi } from '@getpaseo/plugin/client/ui';
 import { theme } from '../fixtures';
 export { FlatList, ScrollView, TextInput } from 'react-native';
 
 const { colors, fontSize } = theme;
+const ICON_ALIASES: Record<string, string> = { Fingerprint: 'FingerprintPattern' };
 export function Icon({ name, icon, size = 16, color = colors.foreground }: IconProps) {
   const value = name ?? icon;
-  const Glyph = typeof value === 'string' ? icons[value as keyof typeof icons] : value;
+  const resolved = typeof value === 'string' ? (ICON_ALIASES[value] ?? value) : value;
+  const Glyph = typeof resolved === 'string' ? icons[resolved as keyof typeof icons] : resolved;
+  if (!Glyph) throw new Error('预览缺少图标：' + String(value));
   if (typeof Glyph === 'object' && 'svg' in Glyph) throw new Error('预览仅支持图标名称或组件');
   return <Glyph size={size} color={color} />;
+}
+export async function copyText(text: string) {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  throw new Error('预览环境不支持剪贴板');
 }
 export function ProviderIcon({ provider, size, color }: PluginProviderIconProps) {
   return <Icon name={provider === 'claude' ? 'Asterisk' : 'Terminal'} size={size} color={color} />;
@@ -115,16 +126,23 @@ export function useToast() {
 }
 
 function ModalComponent({ title, open, onOpenChange, children }: ModalProps) {
+  const { width } = useWindowDimensions();
   if (!open) return null;
-  return (
+  const compact = width < 880;
+  return createPortal((
     <View style={{ position: 'fixed', top: 0, right: 0, bottom: 0, left: 0, zIndex: 100,
-      justifyContent: 'flex-end', backgroundColor: 'rgba(0, 0, 0, 0.4)' }}>
+      justifyContent: compact ? 'flex-end' : 'center', alignItems: compact ? 'stretch' : 'center',
+      padding: compact ? 0 : 24, backgroundColor: 'rgba(0, 0, 0, 0.4)' }}>
       <Pressable accessibilityRole="button" accessibilityLabel="关闭弹层" onPress={() => onOpenChange(false)}
         style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }} />
       <View role="dialog" aria-label={title} aria-modal="true" testID="plugin-modal"
-        style={{ position: 'relative', zIndex: 1, backgroundColor: colors.surface0,
-          borderTopLeftRadius: 16, borderTopRightRadius: 16,
-          borderTopWidth: 1, borderColor: colors.border, paddingTop: 12, paddingBottom: 16, maxHeight: '85%' }}>
+        style={{ position: 'relative', zIndex: 1, backgroundColor: colors.surface0, width: '100%',
+          maxWidth: compact ? undefined : 640, overflow: 'hidden',
+          borderTopLeftRadius: compact ? 16 : 12, borderTopRightRadius: compact ? 16 : 12,
+          borderBottomLeftRadius: compact ? 0 : 12, borderBottomRightRadius: compact ? 0 : 12,
+          borderTopWidth: 1, borderBottomWidth: compact ? 0 : 1, borderLeftWidth: compact ? 0 : 1,
+          borderRightWidth: compact ? 0 : 1, borderColor: colors.border,
+          paddingTop: 12, paddingBottom: 16, maxHeight: '85%' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
           paddingHorizontal: 16, paddingBottom: 8 }}>
           <Text style={{ color: colors.foreground, fontSize: fontSize?.lg ?? 16, fontWeight: '600' }}>{title}</Text>
@@ -136,11 +154,11 @@ function ModalComponent({ title, open, onOpenChange, children }: ModalProps) {
         {children}
       </View>
     </View>
-  );
+  ), document.body);
 }
 
 function ModalContent({ children, style, contentContainerStyle }: ModalContentProps) {
-  return <View style={[contentContainerStyle, style]}>{children}</View>;
+  return <View style={[{ flexShrink: 1, minHeight: 0 }, contentContainerStyle, style]}>{children}</View>;
 }
 
 export const Modal = Object.assign(ModalComponent, { Content: ModalContent });

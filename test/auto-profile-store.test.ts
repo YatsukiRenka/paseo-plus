@@ -11,7 +11,11 @@ import {
   watchAutoProfileStateSubscription,
   type AutoProfileState,
 } from "../shared/auto-profile-rpc.ts";
-import { autoProfileSettings, worktreePlacementSettings } from "../shared/settings.ts";
+import {
+  autoProfileSettings,
+  fingerprintSettings,
+  worktreePlacementSettings,
+} from "../shared/settings.ts";
 
 async function fixture(prefix = "state-") {
   const base = resolve(".temp", "auto-profile-tests");
@@ -162,7 +166,9 @@ test("index.server 注册自动配置 RPC、钩子并正确清理预中止与实
           registered.push(definition);
           const parsed = definition === autoProfileSettings
             ? autoProfileSettings.schema.parse({})
-            : worktreePlacementSettings.schema.parse({});
+            : definition === worktreePlacementSettings
+              ? worktreePlacementSettings.schema.parse({})
+              : fingerprintSettings.schema.parse({});
           return {
             read: async () => ({ status: "ready" as const, revision: "1", values: parsed }),
             subscribe: () => () => {},
@@ -178,7 +184,7 @@ test("index.server 注册自动配置 RPC、钩子并正确清理预中止与实
       };
       const cleanup = contribute(server as unknown as PluginServerContext);
       assert.equal(typeof cleanup, "function");
-      assert.deepEqual(registered, [autoProfileSettings, worktreePlacementSettings]);
+      assert.deepEqual(registered, [autoProfileSettings, worktreePlacementSettings, fingerprintSettings]);
       assert.deepEqual(hookNames, ["agent.create.before", "worktree.create.before"]);
       assert.equal(removeHookCalls, 0);
       const contractOf = (contract: unknown) => handles.find(({ contract: item }) => item === contract)?.handler;

@@ -3,5 +3,8 @@
   "name": "Paseo Plus",
   "requirements": {
     "paseo": ">=0.21.3"
-  }
+  },
+  "build": [
+    ["npm", "ci", "--omit=dev", "--ignore-scripts"]
+  ]
 }

@@ -9,6 +9,8 @@ import { ComposerProfileControl } from "./client/composer-profile-control";
 import { ComposerProfilePill } from "./client/composer-profile-pill";
 import { ComposerStats } from "./client/composer-stats";
 import { DetailScreen } from "./client/agent-detail";
+import { FingerprintScreen } from "./client/fingerprint-screen";
+import { FingerprintSidebar } from "./client/fingerprint-sidebar";
 import { SidebarItem, AttentionCount } from "./client/sidebar-item";
 import { SidebarView } from "./client/sidebar-view";
 import { DisclosureSettingsScreen } from "./client/settings-screen";
@@ -52,7 +54,9 @@ export default function contribute(client: PluginClientContext) {
   const removers = [
     client.addScreen({ id: "dashboard", title: "团队看板", Component: withClientState(DashboardScreen) }),
     client.addScreen({ id: "detail", title: "智能体详情", Component: withClientState(DetailScreen) }),
+    client.addScreen({ id: "fingerprint", title: "模型指纹", Component: withClientState(FingerprintScreen) }),
     client.addSidebarHeaderItem({ id: "dashboard", title: "团队看板", Component: Sidebar }),
+    client.addSidebarHeaderItem({ id: "fingerprint", title: "模型指纹", Component: FingerprintSidebar }),
     client.addSidebarView({ id: "team", title: "Paseo Plus", description: "按主机和项目查看会话树", Component: SidebarView }),
     client.addComposerItem({ id: "profile", Component: ComposerProfileControl }),
     client.addComposerPillItem({ id: "session-stats", title: "当前会话用量", Component: ComposerStats }),
@@ -65,6 +69,14 @@ export default function contribute(client: PluginClientContext) {
       context: "global",
       keywords: ["paseo-plus", "auto-profile", "自动配置", "配置文件", "折叠", "worktree", ".worktree", "设置", "profile", "settings"],
       onSelect: ({ openSettings }) => openSettings("disclosure"),
+    }),
+    client.addCommandCenterItem({
+      id: "open-fingerprint",
+      title: "Paseo Plus：模型指纹检测",
+      icon: "Fingerprint",
+      context: "global",
+      keywords: ["fingerprint", "指纹", "模型检测", "lmfpd", "dubias", "降级", "替换"],
+      onSelect: ({ openScreen }) => openScreen({ screenId: "fingerprint" }),
     }),
   ];
   return async () => {

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot, RpcInput, SettingsDefinition } from '@getpaseo/plugin';
 import type { PluginComposer } from '@getpaseo/plugin/client';
 import { inferProfilesRpc } from '../../shared/infer-rpc';
@@ -7,10 +7,26 @@ import {
   getAutoProfileStateRpc, setLastSelectedProfileRpc, watchAutoProfileStateSubscription,
   type AutoProfileState,
 } from '../../shared/auto-profile-rpc';
+import {
+  ackFingerprintAlertsRpc, cancelFingerprintRunRpc, checkFingerprintBankDirRpc, deleteFingerprintHistoryRpc,
+  deleteFingerprintPresetRpc, exportFingerprintHistoryRpc, getFingerprintHistoryRpc, listFingerprintHistoryRpc,
+  listFingerprintTargetsRpc, refreshFingerprintBankRpc, saveFingerprintPresetRpc, startFingerprintRunRpc,
+  watchFingerprintAlertsSubscription, watchFingerprintStatusSubscription,
+} from '../../shared/fingerprint-rpc';
+import type {
+  AlertsEvent, BankStatus, ChallengeLanguage, DetectionRecord, PresetSaveInput, PresetView, ResolvedRunOptions,
+  RunOptions, RunTargetInput, RunView, SampleProgress, StatusEvent, TargetSnapshot, VerdictCode,
+} from '../../shared/fingerprint-schema';
+import { exportFileName, summarize } from '../../shared/fingerprint-history';
+import { stripSecrets } from '../../shared/fingerprint-redact';
+import { targetKey } from '../../shared/fingerprint-target';
 import { inferProfile } from '../../shared/match';
 import { parseProfiles } from '../../shared/profiles';
 import {
-  agents, host, hosts, launches, otherHost, workspaces, profiles, savedDisclosureSettings, scenario, sessions, usageResult,
+  agents, fingerprintBankError, fingerprintBankReady, fingerprintModels, fingerprintPresets, fingerprintProfiles,
+  fingerprintPromptEn, fingerprintPromptJa, fingerprintPromptZh, fingerprintRecordForVerdict, fingerprintRecords,
+  fingerprintResultView, fingerprintRunningView, fingerprintScheduler, fingerprintSettingsValues, fingerprintTargetsSnapshot,
+  host, hosts, launches, otherHost, workspaces, profiles, savedDisclosureSettings, scenario, sessions, usageResult,
 } from '../fixtures';
 
 if (scenario === 'auto-profile-composer') {
@@ -91,34 +107,548 @@ async function readUsage(hostId: string, input: RpcInput<typeof usageRpc>) {
   return usageRpc.output.parse({ results });
 }
 
-export function useRpc(contract: typeof inferProfilesRpc | typeof usageRpc | typeof getAutoProfileStateRpc | typeof setLastSelectedProfileRpc) {
+// 模型指纹预览状态
+
+let fpRunSeq = 0;
+let fpPresetSeq = 0;
+let fpRecords: DetectionRecord[] = [...fingerprintRecords];
+let fpActive: RunView | null = scenario === 'fingerprint-running' ? cloneFpRun(fingerprintRunningView) : null;
+let fpQueued: RunView[] = [];
+let fpLastFinished: RunView | null = scenario === 'fingerprint-result' ? cloneFpRun(fingerprintResultView) : null;
+let fpBank: BankStatus = scenario === 'fingerprint-error' ? { ...fingerprintBankError } : { ...fingerprintBankReady };
+let fpScheduler = {
+  ...fingerprintScheduler,
+  targets: fingerprintScheduler.targets.map(item => ({ ...item })),
+};
+let fpUnread = scenario === 'fingerprint-sidebar' || scenario === 'fingerprint-ack-retry'
+  ? 2
+  : scenario === 'fingerprint-ack-race' ? 1 : 0;
+let fpLastAlertAt: string | null = null;
+let fpStatusAttempts = 0;
+let fpAckCount = 0;
+let fpAckFailures = scenario === 'fingerprint-ack-retry' ? 1 : 0;
+let fpAckRaceCalls = 0;
+let fpLastExport: { fileName: string; json: string } | null = null;
+const fpStatusListeners = new Set<(event: StatusEvent) => void>();
+const fpAlertsListeners = new Set<(event: AlertsEvent) => void>();
+
+function cloneFpRun(run: RunView): RunView {
+  return {
+    ...run,
+    target: { ...run.target },
+    options: { ...run.options },
+    samples: run.samples.map(sample => ({ ...sample })),
+  };
+}
+
+function fpAlertsEvent(): AlertsEvent {
+  return { unread: fpUnread, lastAlertAt: fpLastAlertAt };
+}
+
+function fpStatusEvent(): StatusEvent {
+  return {
+    active: fpActive ? cloneFpRun(fpActive) : null,
+    queued: fpQueued.map(cloneFpRun),
+    lastFinished: fpLastFinished ? cloneFpRun(fpLastFinished) : null,
+    bank: { ...fpBank, sources: [...fpBank.sources] },
+    scheduler: { ...fpScheduler, targets: fpScheduler.targets.map(item => ({ ...item })) },
+    unread: fpUnread,
+  };
+}
+
+function emitFpStatus() {
+  const event = fpStatusEvent();
+  for (const listener of [...fpStatusListeners]) listener(event);
+}
+
+function emitFpAlerts() {
+  const event = fpAlertsEvent();
+  for (const listener of [...fpAlertsListeners]) listener({ ...event });
+}
+
+function fpAddAlert(count = 1) {
+  fpUnread += Math.max(1, Math.floor(count));
+  fpLastAlertAt = new Date().toISOString();
+  emitFpAlerts();
+  emitFpStatus();
+}
+
+function fpAckAlerts() {
+  if (fpAckFailures > 0) {
+    fpAckFailures -= 1;
+    throw new Error('演示未读确认失败');
+  }
+  fpAckCount += 1;
+  fpUnread = 0;
+  emitFpAlerts();
+  emitFpStatus();
+  return fpAlertsEvent();
+}
+
+function fpResolvedOptions(options: RunOptions, defaultTimeout: number): ResolvedRunOptions {
+  return {
+    count: options.count === 1 ? 1 : 3,
+    effort: options.effort ?? '',
+    stream: options.stream !== false,
+    timeoutSec: options.timeoutSec ?? defaultTimeout,
+  };
+}
+
+function fpInitialSamples(count: 1 | 3): SampleProgress[] {
+  const languages: ChallengeLanguage[] = ['zh', 'en', 'ja'];
+  const prompts = [fingerprintPromptZh, fingerprintPromptEn, fingerprintPromptJa];
+  return languages.slice(0, count).map((language, index) => ({
+    index,
+    state: index === 0 ? 'waiting' : 'queued',
+    count: 0,
+    expected_count: 100,
+    first_byte_ms: null,
+    duration_ms: null,
+    response_model: null,
+    error: null,
+    language,
+    prompt: prompts[index],
+  }));
+}
+
+function fpProgressOf(sample: DetectionRecord['samples'][number]): SampleProgress {
+  return {
+    index: sample.index,
+    state: sample.state,
+    count: sample.count,
+    expected_count: sample.expected_count,
+    first_byte_ms: sample.first_byte_ms,
+    duration_ms: sample.duration_ms,
+    response_model: sample.response_model,
+    error: sample.error,
+    language: sample.language,
+    prompt: sample.prompt,
+  };
+}
+
+function fpEndpoint(baseUrl: string): string {
+  try {
+    const url = new URL(baseUrl.trim());
+    return `${url.origin}${url.pathname}`.replace(/\/+$/, '');
+  } catch {
+    throw new Error('API 地址无效');
+  }
+}
+
+function fpTargetSnapshot(input: RunTargetInput): TargetSnapshot {
+  if (input.kind === 'paseo') {
+    return {
+      key: targetKey({ kind: 'paseo', provider: input.provider, model: input.model }),
+      kind: 'paseo',
+      label: `${input.provider} / ${input.model}`,
+      provider: input.provider,
+      model: input.model,
+      claimedModel: input.claimedModel?.trim() || input.model,
+      endpoint: null,
+      api: null,
+    };
+  }
+  if (input.kind === 'profile') {
+    const profile = fingerprintProfiles.find(item => item.profileId === input.profileId);
+    if (!profile) throw new Error('配置文件不存在');
+    const model = profile.resolvedModel ?? profile.model ?? '';
+    return {
+      key: targetKey({ kind: 'profile', profileId: input.profileId }),
+      kind: 'profile',
+      label: profile.name,
+      provider: profile.provider,
+      model,
+      claimedModel: input.claimedModel?.trim() || model,
+      endpoint: null,
+      api: null,
+    };
+  }
+  if (input.kind === 'preset') {
+    const preset = fingerprintPresets.find(item => item.id === input.presetId);
+    if (!preset) throw new Error('预设不存在');
+    return {
+      key: targetKey({ kind: 'preset', presetId: input.presetId }),
+      kind: 'preset',
+      label: preset.name,
+      provider: null,
+      model: preset.model,
+      claimedModel: preset.claimedModel || preset.model,
+      endpoint: fpEndpoint(preset.baseUrl),
+      api: preset.api === 'auto' ? preset.detectedApi : preset.api,
+    };
+  }
+  const endpoint = fpEndpoint(input.baseUrl);
+  const model = input.model.trim();
+  if (!model) throw new Error('模型不能为空');
+  if (!input.apiKey.trim()) throw new Error('API Key 不能为空');
+  return {
+    key: targetKey({ kind: 'external', baseUrl: input.baseUrl, model }),
+    kind: 'external',
+    label: `${model} @ ${endpoint}`,
+    provider: null,
+    model,
+    claimedModel: input.claimedModel?.trim() || model,
+    endpoint,
+    api: input.api === 'auto' ? null : input.api,
+  };
+}
+
+function fpStartRun(rawInput: unknown): RunView {
+  const input = startFingerprintRunRpc.input.parse(rawInput);
+  if (fpActive && fpQueued.length >= 10) throw new Error('队列已满');
+  const target = fpTargetSnapshot(input.target);
+  const options = fpResolvedOptions(input.options, input.target.kind === 'paseo' || input.target.kind === 'profile' ? 300 : 120);
+  const now = new Date().toISOString();
+  const run: RunView = {
+    runId: `run-${++fpRunSeq}`,
+    trigger: 'manual',
+    target,
+    options,
+    state: fpActive ? 'queued' : 'running',
+    phase: fpActive ? null : 'sampling',
+    queuedAt: now,
+    startedAt: fpActive ? null : now,
+    finishedAt: null,
+    samples: fpInitialSamples(options.count),
+    recordId: null,
+    verdict: null,
+    error: null,
+  };
+  if (fpActive) fpQueued.push(run);
+  else fpActive = run;
+  emitFpStatus();
+  return cloneFpRun(run);
+}
+
+function fpCancelRun(runId: string): boolean {
+  const now = new Date().toISOString();
+  if (fpActive?.runId === runId) {
+    const cancelled: RunView = {
+      ...cloneFpRun(fpActive),
+      state: 'cancelled',
+      phase: null,
+      finishedAt: now,
+      recordId: null,
+      verdict: null,
+      error: null,
+      samples: fpActive.samples.map(sample => sample.state === 'queued' || sample.state === 'waiting' || sample.state === 'streaming'
+        ? { ...sample, state: 'cancelled', error: null }
+        : { ...sample }),
+    };
+    fpLastFinished = cancelled;
+    fpActive = null;
+    if (fpQueued.length > 0) {
+      const next = fpQueued.shift()!;
+      fpActive = { ...cloneFpRun(next), state: 'running', phase: 'sampling', startedAt: now, queuedAt: next.queuedAt };
+    }
+    emitFpStatus();
+    return true;
+  }
+  const index = fpQueued.findIndex(run => run.runId === runId);
+  if (index >= 0) {
+    const [removed] = fpQueued.splice(index, 1);
+    if (removed) {
+      fpLastFinished = {
+        ...cloneFpRun(removed),
+        state: 'cancelled',
+        phase: null,
+        finishedAt: now,
+        recordId: null,
+        verdict: null,
+        error: null,
+        samples: removed.samples.map(sample => ({ ...sample, state: 'cancelled' })),
+      };
+      emitFpStatus();
+    }
+    return true;
+  }
+  return false;
+}
+
+function fpAdvanceRun() {
+  if (!fpActive) return;
+  const samples = fpActive.samples;
+  const streaming = samples.find(sample => sample.state === 'streaming');
+  if (streaming) {
+    streaming.count = Math.min(streaming.expected_count, streaming.count + 10);
+    if (streaming.count >= streaming.expected_count) {
+      streaming.state = 'complete';
+      streaming.duration_ms = 1800;
+      streaming.response_model = 'gpt-4o';
+    }
+  } else {
+    const waiting = samples.find(sample => sample.state === 'waiting');
+    if (waiting) {
+      waiting.state = 'streaming';
+      waiting.first_byte_ms = 480;
+      waiting.count = 10;
+    } else {
+      const queued = samples.find(sample => sample.state === 'queued');
+      if (queued) queued.state = 'waiting';
+    }
+  }
+  emitFpStatus();
+}
+
+function fpFinishRun(code: VerdictCode = 'cross_family_substitution') {
+  if (!fpActive) return null;
+  const finished = fpActive;
+  const record = fingerprintRecordForVerdict(code, finished.target, finished.options, finished.trigger);
+  fpRecords.unshift(record);
+  const now = new Date().toISOString();
+  fpLastFinished = {
+    ...cloneFpRun(finished),
+    state: 'completed',
+    phase: null,
+    finishedAt: now,
+    samples: record.samples.map(fpProgressOf),
+    recordId: record.id,
+    verdict: record.verdict?.code ?? null,
+    error: null,
+  };
+  fpActive = null;
+  if (fpQueued.length > 0) {
+    const next = fpQueued.shift()!;
+    fpActive = { ...cloneFpRun(next), state: 'running', phase: 'sampling', startedAt: now };
+  }
+  emitFpStatus();
+  return record;
+}
+
+function fpFailRun(error = '连接超时') {
+  if (!fpActive) return;
+  const now = new Date().toISOString();
+  fpLastFinished = {
+    ...cloneFpRun(fpActive),
+    state: 'failed',
+    phase: null,
+    finishedAt: now,
+    recordId: null,
+    verdict: null,
+    error,
+    samples: fpActive.samples.map(sample => sample.state === 'complete' || sample.state === 'truncated' || sample.state === 'failed' || sample.state === 'cancelled'
+      ? { ...sample }
+      : { ...sample, state: 'failed', error }),
+  };
+  fpActive = null;
+  emitFpStatus();
+}
+
+function fpDeleteHistory(input: { ids: string[] } | { all: true }): { removed: number } {
+  if ('all' in input && input.all === true) {
+    const removed = fpRecords.length;
+    fpRecords = [];
+    if (fpLastFinished?.recordId) fpLastFinished = null;
+    return { removed };
+  }
+  const ids = 'ids' in input ? new Set(input.ids) : new Set<string>();
+  const before = fpRecords.length;
+  fpRecords = fpRecords.filter(record => !ids.has(record.id));
+  if (fpLastFinished?.recordId && ids.has(fpLastFinished.recordId)) fpLastFinished = null;
+  return { removed: before - fpRecords.length };
+}
+
+export function useRpc(contract: unknown) {
   const hostId = useContext(RpcHost);
-  return useCallback((input: { agentIds?: string[]; profileId?: string | null }) => {
+  return useCallback((input: unknown) => {
     if (contract === inferProfilesRpc) return inferProfiles(input as RpcInput<typeof inferProfilesRpc>);
     if (contract === usageRpc) return readUsage(hostId, input as RpcInput<typeof usageRpc>);
     if (contract === getAutoProfileStateRpc) return getAutoProfileState(hostId);
     if (contract === setLastSelectedProfileRpc) return setAutoProfileLastSelected(hostId, input);
+    if (contract === listFingerprintTargetsRpc) {
+      listFingerprintTargetsRpc.input.parse(input);
+      if (scenario === 'fingerprint-empty-targets') {
+        return Promise.resolve({ ...fingerprintTargetsSnapshot(), models: [], profiles: [], presets: [] });
+      }
+      return Promise.resolve(fingerprintTargetsSnapshot());
+    }
+    if (contract === saveFingerprintPresetRpc) {
+      const data: PresetSaveInput = saveFingerprintPresetRpc.input.parse(input);
+      let existing = data.id ? fingerprintPresets.find(preset => preset.id === data.id) : undefined;
+      if (data.id && !existing) return Promise.reject(new Error('预设不存在'));
+      let id = data.id;
+      if (!id) {
+        do { id = `preset-${++fpPresetSeq}`; } while (fingerprintPresets.some(preset => preset.id === id));
+      }
+      let secret: PresetView['secret'];
+      if (data.secret.kind === 'env') secret = { kind: 'env', name: data.secret.name };
+      else if (data.secret.kind === 'dpapi') secret = { kind: 'dpapi' };
+      else {
+        if (!existing) return Promise.reject(new Error('新预设必须提供密钥'));
+        secret = existing.secret.kind === 'env' ? { ...existing.secret } : { kind: 'dpapi' };
+      }
+      const saved: PresetView = {
+        id: id as string,
+        key: `preset:${id}`,
+        name: data.name,
+        baseUrl: data.baseUrl,
+        model: data.model,
+        api: data.api,
+        detectedApi: existing && existing.api === data.api && existing.baseUrl === data.baseUrl && existing.model === data.model ? existing.detectedApi : null,
+        claimedModel: data.claimedModel?.trim() ?? '',
+        effort: data.effort ?? '',
+        secret,
+        updatedAt: new Date().toISOString(),
+      };
+      if (existing) {
+        const index = fingerprintPresets.findIndex(preset => preset.id === id);
+        fingerprintPresets[index] = saved;
+      } else {
+        fingerprintPresets.push(saved);
+      }
+      return Promise.resolve({ ...saved, secret: { ...saved.secret } });
+    }
+    if (contract === deleteFingerprintPresetRpc) {
+      const { id } = deleteFingerprintPresetRpc.input.parse(input);
+      const index = fingerprintPresets.findIndex(preset => preset.id === id);
+      if (index >= 0) fingerprintPresets.splice(index, 1);
+      return Promise.resolve({ ok: true as const });
+    }
+    if (contract === startFingerprintRunRpc) {
+      try { return Promise.resolve(fpStartRun(input)); } catch (error) { return Promise.reject(error); }
+    }
+    if (contract === cancelFingerprintRunRpc) {
+      const { runId } = cancelFingerprintRunRpc.input.parse(input);
+      return Promise.resolve({ ok: fpCancelRun(runId) });
+    }
+    if (contract === ackFingerprintAlertsRpc) {
+      ackFingerprintAlertsRpc.input.parse(input);
+      if (scenario === 'fingerprint-ack-race' && fpAckRaceCalls === 0) {
+        fpAckRaceCalls += 1;
+        try {
+          fpAckAlerts();
+        } catch (error) {
+          return Promise.reject(error);
+        }
+        return new Promise((resolve, reject) => {
+          setTimeout(() => {
+            fpAddAlert(1);
+            setTimeout(() => {
+              try {
+                resolve(fpAlertsEvent());
+              } catch (error) {
+                reject(error);
+              }
+            }, 20);
+          }, 10);
+        });
+      }
+      try {
+        return Promise.resolve(fpAckAlerts());
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    }
+    if (contract === listFingerprintHistoryRpc) {
+      const data = listFingerprintHistoryRpc.input.parse(input);
+      let records = fpRecords;
+      if (data.targetKey) records = records.filter(record => record.target.key === data.targetKey);
+      if (data.limit) records = records.slice(0, data.limit);
+      return Promise.resolve({
+        records: records.map(summarize),
+        warning: scenario === 'fingerprint-history-warning' ? '数据文件 history.json 已损坏，已另存为 history.json.corrupt，将从空数据开始。' : null,
+      });
+    }
+    if (contract === getFingerprintHistoryRpc) {
+      const { id } = getFingerprintHistoryRpc.input.parse(input);
+      return Promise.resolve(fpRecords.find(record => record.id === id) ?? null);
+    }
+    if (contract === deleteFingerprintHistoryRpc) {
+      const data = deleteFingerprintHistoryRpc.input.parse(input);
+      const removed = fpDeleteHistory(data as { ids: string[] } | { all: true });
+      emitFpStatus();
+      return Promise.resolve(removed);
+    }
+    if (contract === exportFingerprintHistoryRpc) {
+      const data = exportFingerprintHistoryRpc.input.parse(input);
+      const selected = data.ids ? fpRecords.filter(record => new Set(data.ids).has(record.id)) : fpRecords;
+      const clean = stripSecrets(selected);
+      const now = new Date();
+      const payload = { schema: 'paseo-plus.fingerprint.export.v1', exportedAt: now.toISOString(), records: clean };
+      const result = { fileName: exportFileName(now), json: JSON.stringify(payload, null, 2) };
+      fpLastExport = result;
+      return Promise.resolve(result);
+    }
+    if (contract === refreshFingerprintBankRpc) {
+      refreshFingerprintBankRpc.input.parse(input);
+      fpBank = { ...fingerprintBankReady, refreshing: false, error: null };
+      emitFpStatus();
+      return Promise.resolve({ ...fpBank, sources: [...fpBank.sources] });
+    }
+    if (contract === checkFingerprintBankDirRpc) {
+      const { dir } = checkFingerprintBankDirRpc.input.parse(input);
+      const trimmed = String(dir ?? '').trim();
+      if (!trimmed) return Promise.resolve({ ok: false, missing: ['unified_bank.json', 'shared_detector.bin'] });
+      if (trimmed.includes('missing') || trimmed.includes('both')) {
+        return Promise.resolve({
+          ok: false,
+          missing: trimmed.includes('both') ? ['unified_bank.json', 'shared_detector.bin'] : ['unified_bank.json'],
+        });
+      }
+      return Promise.resolve({ ok: true, missing: [] });
+    }
     throw new Error('预览不支持此 RPC');
   }, [contract, hostId]);
 }
 
-const liveSubscription = { status: 'live' as const };
-export function useSubscription(contract: unknown, _input: unknown, onEvent: (event: AutoProfileState) => void) {
+export const fingerprintPreview = {
+  advance: fpAdvanceRun,
+  finish: (code: VerdictCode = 'cross_family_substitution') => fpFinishRun(code),
+  fail: fpFailRun,
+  alert: (count = 1) => fpAddAlert(count),
+  state: () => ({
+    unread: fpUnread,
+    active: fpActive ? cloneFpRun(fpActive) : null,
+    lastFinished: fpLastFinished ? cloneFpRun(fpLastFinished) : null,
+    ackCount: fpAckCount,
+    records: fpRecords.map(summarize),
+  }),
+  get lastExport() { return fpLastExport; },
+};
+
+export function useSubscription(contract: unknown, input: unknown, onEvent: (event: any) => void) {
   const hostId = useContext(RpcHost);
   const handler = useRef(onEvent);
   handler.current = onEvent;
+  const [state, setState] = useState<{ status: 'connecting' } | { status: 'live' } | { status: 'closed' } | { status: 'error'; error: Error }>({ status: 'connecting' });
+  const inputKey = JSON.stringify(input ?? {});
   useEffect(() => {
-    if (contract !== watchAutoProfileStateSubscription) throw new Error('预览不支持此订阅');
-    const listener = (state: AutoProfileState) => handler.current({ ...state });
-    let listeners = autoProfileListeners.get(hostId);
-    if (!listeners) {
-      listeners = new Set();
-      autoProfileListeners.set(hostId, listeners);
+    if (contract === watchAutoProfileStateSubscription) {
+      setState({ status: 'live' });
+      const listener = (next: AutoProfileState) => handler.current({ ...next });
+      let listeners = autoProfileListeners.get(hostId);
+      if (!listeners) {
+        listeners = new Set();
+        autoProfileListeners.set(hostId, listeners);
+      }
+      listeners.add(listener);
+      return () => { listeners?.delete(listener); };
     }
-    listeners.add(listener);
-    return () => { listeners?.delete(listener); };
-  }, [contract, hostId]);
-  return liveSubscription;
+    if (contract === watchFingerprintAlertsSubscription) {
+      setState({ status: 'live' });
+      const listener = (event: AlertsEvent) => handler.current({ ...event });
+      fpAlertsListeners.add(listener);
+      handler.current(fpAlertsEvent());
+      return () => { fpAlertsListeners.delete(listener); };
+    }
+    if (contract === watchFingerprintStatusSubscription) {
+      if (scenario === 'fingerprint-error' && fpStatusAttempts === 0) {
+        fpStatusAttempts += 1;
+        handler.current(fpStatusEvent());
+        setState({ status: 'error', error: new Error('演示主机状态订阅中断') });
+        return () => {};
+      }
+      fpStatusAttempts += 1;
+      if (scenario === 'fingerprint-error') fpBank = { ...fingerprintBankReady };
+      setState({ status: 'live' });
+      const listener = (event: StatusEvent) => handler.current(event);
+      fpStatusListeners.add(listener);
+      handler.current(fpStatusEvent());
+      return () => { fpStatusListeners.delete(listener); };
+    }
+    throw new Error('预览不支持此订阅');
+  }, [contract, hostId, inputKey]);
+  return state;
 }
 
 export const ComposerContext = createContext<PluginComposer | null>(null);
@@ -342,12 +872,20 @@ export function settingsSnapshot(id: string) {
 function createSettingsStore(definition: SettingsDefinition) {
   function initial(): SettingsSnapshot {
     const disclosure = definition.id === 'disclosure';
+    const fingerprint = definition.id === 'fingerprint';
     if (disclosure && scenario === 'settings-loading') return { status: 'loading', saving: false, saveError: null };
     if (disclosure && settingsFailed) return { status: 'error', error: '演示主机暂时无法读取折叠设置。', saving: false, saveError: null };
     if (disclosure && scenario === 'settings-invalid') {
       return { status: 'invalid', error: '已保存的文档不是可识别的折叠设置。', revision: 'invalid-1', saving: false, saveError: null };
     }
-    const saved = disclosure ? savedDisclosureSettings : null;
+    if (fingerprint && scenario === 'fingerprint-settings-loading') return { status: 'loading', saving: false, saveError: null };
+    if (fingerprint && scenario === 'fingerprint-settings-error') {
+      return { status: 'error', error: '演示主机暂时无法读取模型指纹设置。', saving: false, saveError: null };
+    }
+    if (fingerprint && scenario === 'fingerprint-settings-invalid') {
+      return { status: 'invalid', error: '已保存的文档不是可识别的模型指纹设置。', revision: 'invalid-1', saving: false, saveError: null };
+    }
+    const saved = disclosure ? savedDisclosureSettings : fingerprint ? fingerprintSettingsValues : null;
     const values = definition.schema.parse(saved ?? {}) as SettingsValues;
     return { status: 'ready', values, revision: '1', saving: false, saveError: null };
   }
@@ -384,6 +922,20 @@ function createSettingsStore(definition: SettingsDefinition) {
     await Promise.resolve();
     snapshot = { ...current, values: parsed, revision: String(Number(current.revision) + 1), saving: false, saveError: null };
     emit();
+    if (definition.id === 'fingerprint') {
+      fpScheduler = {
+        ...fpScheduler,
+        enabled: Boolean(parsed.scheduleEnabled),
+        intervalHours: (parsed.scheduleIntervalHours as 6 | 12 | 24) ?? fpScheduler.intervalHours,
+      };
+      fpBank = {
+        ...fpBank,
+        mode: parsed.bankMode === 'offline' ? 'offline' : 'online',
+        autoUpdate: Boolean(parsed.bankAutoUpdate),
+        offlineDir: typeof parsed.bankOfflineDir === 'string' ? parsed.bankOfflineDir : fpBank.offlineDir,
+      };
+      emitFpStatus();
+    }
     return true;
   }
   async function reset() {

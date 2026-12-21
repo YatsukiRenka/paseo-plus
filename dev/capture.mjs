@@ -1599,8 +1599,527 @@ async function checkMobileTouch(browser, url) {
   }
 }
 
+async function checkFingerprint(browser, url) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', error => errors.push(error.stack));
+  page.on('console', message => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  const folder = join(shots, 'fingerprint');
+  const shot = async name => {
+    await page.screenshot({ path: join(folder, `${name}.png`), animations: 'disabled' });
+    console.log('fingerprint/' + name);
+  };
+  async function open(viewport, theme, scenarioName) {
+    await page.setViewportSize(viewport);
+    await page.goto(`${url}?theme=${theme}&case=${scenarioName}`);
+    await page.getByTestId('fingerprint-screen').waitFor();
+    await page.getByTestId('fingerprint-bank-pill').first().waitFor();
+  }
+  async function assertNoOverflow(label) {
+    const result = await page.evaluate(() => {
+      const root = document.querySelector('[data-testid="fingerprint-screen"]');
+      if (!root) return { docOverflow: false, clipped: [{ text: 'missing root' }] };
+      const docOverflow = document.documentElement.scrollWidth > window.innerWidth + 1;
+      const clipped = [];
+      for (const el of root.querySelectorAll('*')) {
+        const style = getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        if (rect.right > window.innerWidth + 1.5 || rect.left < -1.5) {
+          clipped.push({ kind: 'viewport', tag: el.tagName, text: (el.textContent ?? '').slice(0, 80), right: rect.right, left: rect.left });
+          if (clipped.length >= 8) break;
+        }
+        if (el.children.length === 0 && (el.textContent ?? '').trim().length > 0) {
+          if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1) {
+            clipped.push({ kind: 'scroll', tag: el.tagName, text: (el.textContent ?? '').slice(0, 80), scrollWidth: el.scrollWidth, clientWidth: el.clientWidth });
+            if (clipped.length >= 8) break;
+          }
+        }
+      }
+      return { docOverflow, clipped };
+    });
+    assert.equal(result.docOverflow, false, `${label} 页面横向溢出`);
+    assert.deepEqual(result.clipped, [], `${label} 存在截断或越界`);
+  }
+
+  try {
+    // 侧栏入口、未读角标、进入工作台后清零、99+、命令中心。
+    for (const theme of ['light', 'dark']) {
+      await page.setViewportSize(wide);
+      await page.goto(`${url}?theme=${theme}&case=fingerprint-sidebar`);
+      const badge = page.getByTestId('fingerprint-badge');
+      await badge.waitFor();
+      assert.equal((await badge.innerText()).trim(), '2');
+      assert.equal(await badge.getAttribute('aria-label'), '模型指纹异常 2');
+      await shot(`fingerprint-sidebar-1440-${theme}`);
+      await page.getByRole('button', { name: '模型指纹', exact: true }).first().click();
+      await page.getByTestId('fingerprint-screen').waitFor();
+      await badge.waitFor({ state: 'hidden' });
+      assert.equal(await page.getByTestId('fingerprint-badge').count(), 0);
+      let state = await page.evaluate(() => window.preview.fingerprint.state());
+      assert.equal(state.unread, 0);
+      assert.ok(state.ackCount >= 1, '进入工作台应确认未读');
+      if (theme === 'light') {
+        await page.evaluate(() => window.preview.fingerprint.alert());
+        await page.waitForFunction(() => window.preview.fingerprint.state().unread === 0);
+        state = await page.evaluate(() => window.preview.fingerprint.state());
+        assert.ok(state.ackCount >= 2, '挂载期间未读增加应自动确认');
+        assert.equal(await page.getByTestId('fingerprint-badge').count(), 0);
+      }
+    }
+    await page.goto(`${url}?theme=light&case=fingerprint-sidebar`);
+    await page.getByTestId('fingerprint-badge').waitFor();
+    await page.evaluate(() => window.preview.fingerprint.alert(118));
+    await page.waitForFunction(() => document.querySelector('[data-testid="fingerprint-badge"]')?.textContent?.trim() === '99+');
+    assert.equal(await page.getByTestId('fingerprint-badge').getAttribute('aria-label'), '模型指纹异常 120');
+
+    await page.goto(`${url}?theme=light&case=fingerprint-sidebar`);
+    await page.getByTestId('fingerprint-badge').waitFor();
+    await page.evaluate(() => window.preview.openCommand('open-fingerprint'));
+    await page.getByTestId('fingerprint-screen').waitFor();
+    await page.getByTestId('fingerprint-badge').waitFor({ state: 'hidden' });
+
+    const assertTargetList = async () => {
+      await page.getByTestId('fingerprint-target-search').waitFor();
+      await page.getByText('收藏 (2)', { exact: true }).waitFor();
+      await page.getByText('Paseo 模型', { exact: true }).waitFor();
+      await page.getByText('配置文件', { exact: true }).waitFor();
+      await page.getByText('外部预设', { exact: true }).waitFor();
+      await page.getByText('一次性外部 API（不保存密钥）', { exact: true }).waitFor();
+      const duplicateTestIds = await page.evaluate(() => {
+        const root = document.querySelector('[data-testid="fingerprint-screen"]');
+        const counts = new Map();
+        for (const el of root?.querySelectorAll('[data-testid]') ?? []) {
+          const id = el.getAttribute('data-testid');
+          if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+        }
+        return [...counts.entries()].filter(([, count]) => count > 1).map(([id]) => id);
+      });
+      assert.deepEqual(duplicateTestIds, [], '目标列表 testID 不应重复');
+      assert.ok(await page.getByTestId('fingerprint-target-paseo:claude/claude-sonnet-4-5').count() >= 1);
+      assert.ok(await page.getByTestId('fingerprint-target-paseo:claude/claude-opus-4-1').count() >= 1);
+      const codexRow = page.getByTestId('fingerprint-target-paseo:codex/gpt-5').first();
+      await codexRow.waitFor();
+      assert.equal(await codexRow.isDisabled(), true, '非 ready 提供商行应禁用');
+      assert.match(await codexRow.innerText(), /加载中/);
+      assert.ok(await page.getByTestId('fingerprint-target-profile:design').count() >= 1);
+      assert.ok(await page.getByTestId('fingerprint-target-preset:official').count() >= 1);
+    };
+
+    // 默认检测页：三种视口 × 深浅主题。
+    for (const viewport of [compact, medium, wide]) {
+      for (const theme of ['light', 'dark']) {
+        await open(viewport, theme, 'fingerprint');
+        await page.getByText('模型指纹', { exact: true }).first().waitFor();
+        await page.getByText('检测', { exact: true }).first().waitFor();
+        await page.getByText('历史', { exact: true }).first().waitFor();
+        await page.getByText('设置', { exact: true }).first().waitFor();
+        await page.getByText('参考库就绪', { exact: true }).waitFor();
+        if (viewport.width < 880) {
+          await page.getByText('点击上方「更换目标」选择检测对象，开始指纹检测。', { exact: true }).waitFor();
+          await shot(`fingerprint-${viewport.width}-${theme}`);
+          await page.getByTestId('fingerprint-target-toggle').click();
+          await assertTargetList();
+          if (theme === 'light') {
+            await shot(`fingerprint-${viewport.width}-${theme}-targets`);
+            const starBox = await page.getByTestId('fingerprint-favorite-paseo:claude/claude-opus-4-1').first().boundingBox();
+            assert.ok(starBox && starBox.width >= 44 && starBox.height >= 44, '窄屏收藏按钮至少 44px');
+            await page.getByTestId('fingerprint-target-paseo:claude/claude-sonnet-4-5').click();
+            await page.getByTestId('fingerprint-target-search').waitFor({ state: 'hidden' });
+            await page.getByText('当前目标：claude · claude-sonnet-4-5', { exact: true }).waitFor();
+          }
+        } else {
+          await page.getByText('从左侧选择检测目标，或展开「一次性外部 API」开始检测。', { exact: true }).waitFor();
+          await assertTargetList();
+          await shot(`fingerprint-${viewport.width}-${theme}`);
+        }
+        await assertNoOverflow(`fingerprint ${viewport.width}-${theme}`);
+        if (viewport === wide && theme === 'light') {
+          const search = page.getByTestId('fingerprint-target-search');
+          await search.fill('无匹配项');
+          await page.getByText('没有符合条件的目标。', { exact: true }).waitFor();
+          await page.getByRole('button', { name: '清除筛选', exact: true }).click();
+          await page.getByTestId('fingerprint-target-paseo:claude/claude-sonnet-4-5').first().waitFor();
+          await search.fill('');
+          const favoriteButton = page.getByTestId('fingerprint-favorite-paseo:claude/claude-opus-4-1').first();
+          await favoriteButton.click();
+          await page.waitForFunction(() => window.preview.settingsSnapshot('fingerprint').values.favorites.includes('paseo:claude/claude-opus-4-1'));
+          await page.getByTestId('fingerprint-favorite-paseo:claude/claude-opus-4-1').first().click();
+          await page.waitForFunction(() => !window.preview.settingsSnapshot('fingerprint').values.favorites.includes('paseo:claude/claude-opus-4-1'));
+
+          await page.getByTestId('fingerprint-target-paseo:claude/claude-sonnet-4-5').last().click();
+          await page.getByText('当前目标：claude · claude-sonnet-4-5', { exact: true }).waitFor();
+          await page.getByRole('button', { name: '低', exact: true }).click();
+          await page.getByTestId('fingerprint-target-paseo:claude/claude-opus-4-1').first().click();
+          await page.getByText('当前模型未提供低思考选项', { exact: true }).waitFor();
+          await page.getByRole('button', { name: '默认', exact: true }).click();
+          await page.getByText('当前模型未提供低思考选项', { exact: true }).waitFor({ state: 'hidden' });
+
+          await page.getByTestId('fingerprint-external-toggle').click();
+          const baseInput = page.getByTestId('fingerprint-external-base-url');
+          const modelInput = page.getByTestId('fingerprint-external-model');
+          const keyInput = page.getByTestId('fingerprint-external-api-key');
+          await baseInput.fill('https://api.openai.com/v1');
+          await modelInput.fill('gpt-4o-test');
+          assert.equal(await keyInput.evaluate(el => el.tagName === 'INPUT' && el.type === 'password'), true, '一次性 API Key 应使用密码输入');
+          const secret = 'sk-preview-secret-1234567890abcdef';
+          await keyInput.fill(secret);
+          await page.getByTestId('fingerprint-run').click();
+          await page.getByTestId('fingerprint-cancel').waitFor();
+          assert.equal(await keyInput.inputValue(), '', '入队后应立即清空 API Key');
+          assert.doesNotMatch(await page.locator('body').innerText(), /sk-preview-secret-1234567890abcdef/);
+          await page.evaluate(() => window.preview.fingerprint.advance());
+          await page.getByTestId('fingerprint-sample-0').getByText('10/100', { exact: true }).waitFor();
+          await page.evaluate(() => window.preview.fingerprint.finish('cross_family_substitution'));
+          await page.getByTestId('fingerprint-verdict').waitFor();
+          await assertNoOverflow('fingerprint external result');
+        }
+      }
+    }
+
+    // 目标列表为空时仍保留「外部预设 + 新建」入口。
+    await open(medium, 'light', 'fingerprint-empty-targets');
+    await page.getByText('外部预设', { exact: true }).waitFor();
+    await page.getByTestId('fingerprint-preset-new').waitFor();
+    assert.equal(await page.getByText('暂无可用目标。', { exact: true }).count(), 0);
+    await page.getByTestId('fingerprint-target-search').fill('无匹配项');
+    await page.getByText('没有符合条件的目标。', { exact: true }).waitFor();
+    await page.getByRole('button', { name: '清除筛选', exact: true }).waitFor();
+    assert.equal(await page.getByTestId('fingerprint-preset-new').count(), 0);
+    await shot('fingerprint-empty-targets-960-light');
+    await page.getByRole('button', { name: '清除筛选', exact: true }).click();
+    await page.getByTestId('fingerprint-preset-new').waitFor();
+
+    // 未读确认失败后重试必须重新执行 alerts.ack。
+    await open(wide, 'light', 'fingerprint-ack-retry');
+    await page.getByText('未读确认失败：演示未读确认失败', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.preview.fingerprint.state().ackCount), 0);
+    await page.getByTestId('fingerprint-status-retry').click();
+    await page.waitForFunction(() => window.preview.fingerprint.state().unread === 0);
+    await page.getByText('未读确认失败：演示未读确认失败', { exact: true }).waitFor({ state: 'hidden' });
+    assert.ok((await page.evaluate(() => window.preview.fingerprint.state().ackCount)) >= 1);
+
+    // 未读 1 → 0 → 1 在首次 ack 在途期间发生，必须补一次 ack。
+    await open(wide, 'light', 'fingerprint-ack-race');
+    await page.waitForFunction(() => {
+      const state = window.preview.fingerprint.state();
+      return state.unread === 0 && state.ackCount >= 2;
+    });
+    assert.ok(
+      (await page.evaluate(() => window.preview.fingerprint.state().ackCount)) >= 2,
+      '在途 ack 期间的新未读提醒应触发补确认',
+    );
+
+    // 运行中：不同样本状态、取消与完成。
+    for (const viewport of [compact, wide]) {
+      for (const theme of ['light', 'dark']) {
+        await open(viewport, theme, 'fingerprint-running');
+        await page.getByTestId('fingerprint-cancel').waitFor();
+        await page.getByText('经 Paseo 编码代理运行，代理自带系统提示词和工具环境，可能改变输出分布，可信度低于直连 API。', { exact: true }).waitFor();
+        const s0 = page.getByTestId('fingerprint-sample-0');
+        const s1 = page.getByTestId('fingerprint-sample-1');
+        const s2 = page.getByTestId('fingerprint-sample-2');
+        await s0.waitFor();
+        assert.match(await s0.innerText(), /已完成/);
+        assert.match(await s0.innerText(), /100\/100/);
+        assert.match(await s0.innerText(), /TTFB 420ms/);
+        assert.match(await s1.innerText(), /接收中/);
+        assert.match(await s1.innerText(), /48\/100/);
+        assert.match(await s1.innerText(), /TTFB 510ms/);
+        assert.match(await s2.innerText(), /等待响应/);
+        assert.match(await s2.innerText(), /0\/100/);
+        await shot(`fingerprint-running-${viewport.width}-${theme}`);
+        await assertNoOverflow(`fingerprint-running ${viewport.width}-${theme}`);
+        if (viewport === wide && theme === 'light') {
+          const activeCard = page.getByTestId('fingerprint-active-run');
+          await activeCard.getByText('运行中目标：claude / claude-sonnet-4-5', { exact: true }).waitFor();
+          assert.equal(
+            await page.getByTestId('fingerprint-cancel').getAttribute('aria-label'),
+            '取消当前运行：claude / claude-sonnet-4-5',
+          );
+          await page.getByTestId('fingerprint-target-profile:design').click();
+          await activeCard.getByText('当前选择的是其他目标；该运行的结果只会在其对应目标下显示。', { exact: true }).waitFor();
+          assert.equal(await page.getByTestId('fingerprint-sample-0').count(), 0, '切换目标时不应显示其他目标的运行样本');
+          await page.getByTestId('fingerprint-target-paseo:claude/claude-sonnet-4-5').click();
+          await page.getByTestId('fingerprint-sample-0').waitFor();
+          await page.evaluate(() => window.preview.fingerprint.advance());
+          await page.getByTestId('fingerprint-sample-1').getByText('58/100', { exact: true }).waitFor();
+          await page.evaluate(() => window.preview.fingerprint.finish('cross_family_substitution'));
+          await page.getByTestId('fingerprint-verdict').waitFor();
+          assert.match(await page.getByTestId('fingerprint-verdict').innerText(), /跨家族疑似替换/);
+          await page.getByTestId('fingerprint-target-profile:design').click();
+          await page.getByTestId('fingerprint-verdict').waitFor({ state: 'hidden' });
+          assert.equal(await page.getByTestId('fingerprint-verdict').count(), 0, '切换目标后不应显示上一目标的判定');
+        }
+        if (viewport === compact && theme === 'dark') {
+          await page.getByTestId('fingerprint-cancel').click();
+          await page.getByTestId('fingerprint-cancel').waitFor({ state: 'hidden' });
+          await page.getByText('已取消', { exact: true }).first().waitFor();
+        }
+        if (viewport === compact && theme === 'light') {
+          await page.evaluate(() => window.preview.fingerprint.fail());
+          await page.getByText('检测失败：连接超时', { exact: true }).waitFor();
+          await page.getByTestId('fingerprint-cancel').waitFor({ state: 'hidden' });
+        }
+      }
+    }
+
+    // 结果态：判定横幅、比对、模型不一致提示、表格、展开样本与免责声明。
+    for (const viewport of [compact, medium, wide]) {
+      for (const theme of ['light', 'dark']) {
+        await open(viewport, theme, 'fingerprint-result');
+        const verdict = page.getByTestId('fingerprint-verdict');
+        await verdict.waitFor();
+        assert.equal(await verdict.getAttribute('role'), 'alert');
+        assert.match(await verdict.innerText(), /跨家族疑似替换/);
+        assert.match(await verdict.innerText(), /较上次：判定变更（一致 → 跨家族疑似替换）/);
+        assert.match(await verdict.innerText(), /上游返回模型与声明不一致：gpt-4o-2024-11-20/);
+        await page.getByText('候选模型排名（Top 10）', { exact: true }).waitFor();
+        await page.getByText('91.4%', { exact: true }).first().waitFor();
+        await page.getByText('样本详情', { exact: true }).waitFor();
+        await page.getByText('挑战原文', { exact: true }).waitFor();
+        await page.getByText('解析数字', { exact: true }).waitFor();
+        await page.getByText('原始回复', { exact: true }).waitFor();
+        await page.getByText('诊断信息：无异常', { exact: true }).waitFor();
+        await page.getByText('结果是 Dubias 参考库内的闭集统计排序，不是模型身份的密码学证明；库外模型无法识别。', { exact: true }).waitFor();
+        assert.match(await page.locator('body').innerText(), /请写出 100 个 1 到 100 之间的互不相同的整数/);
+        await shot(`fingerprint-result-${viewport.width}-${theme}`);
+        await assertNoOverflow(`fingerprint-result ${viewport.width}-${theme}`);
+        if (viewport.width < 880) {
+          const sampleToggle = page.locator('[aria-expanded="true"]').filter({ hasText: '样本 1' }).first();
+          const toggleBox = await sampleToggle.boundingBox();
+          assert.ok(toggleBox && toggleBox.height >= 44, '窄屏样本折叠头高度至少 44px');
+        }
+        await page.getByText('样本详情', { exact: true }).scrollIntoViewIfNeeded();
+        await shot(`fingerprint-result-${viewport.width}-${theme}-samples`);
+      }
+    }
+
+    // 外部预设新建/编辑弹窗。
+    for (const viewport of [compact, medium, wide]) {
+      await open(viewport, 'light', 'fingerprint-preset-modal');
+      if (viewport.width < 880) await page.getByTestId('fingerprint-target-toggle').click();
+      await page.getByTestId('fingerprint-preset-new').click();
+      const createDialog = page.getByRole('dialog', { name: '新建外部预设' });
+      await createDialog.waitFor();
+      await page.getByTestId('fingerprint-preset-api-key').waitFor();
+      if (viewport.width < 880) {
+        const inputBox = await page.getByTestId('fingerprint-preset-name').boundingBox();
+        assert.ok(inputBox && inputBox.height >= 44, '窄屏输入框高度至少 44px');
+      }
+      assert.equal(await page.getByTestId('fingerprint-preset-api-key').evaluate(el => el.tagName === 'INPUT' && el.type === 'password'), true);
+      await page.getByTestId('fingerprint-preset-secret-env').waitFor();
+      await page.getByTestId('fingerprint-preset-secret-dpapi').waitFor();
+      await page.getByTestId('fingerprint-preset-api-auto').waitFor();
+      const saveBox = await page.getByTestId('fingerprint-preset-save').boundingBox();
+      assert.ok(
+        saveBox && saveBox.y >= 0 && saveBox.y + saveBox.height <= viewport.height + 0.5,
+        `预设保存按钮在 ${viewport.width}x${viewport.height} 应完整可见`,
+      );
+      await shot(`fingerprint-preset-modal-${viewport.width}-light`);
+      await assertNoOverflow(`fingerprint-preset-modal ${viewport.width}-light`);
+      await page.getByTestId('fingerprint-preset-name').fill('测试预设');
+      await page.getByTestId('fingerprint-preset-base-url').fill('https://api.example.com/v1');
+      await page.getByTestId('fingerprint-preset-model').fill('gpt-4o-mini');
+      await page.getByTestId('fingerprint-preset-secret-env').click();
+      await page.getByTestId('fingerprint-preset-env-name').waitFor();
+      await page.getByTestId('fingerprint-preset-secret-dpapi').click();
+      await page.getByTestId('fingerprint-preset-api-key').fill('sk-preview-secret-1234567890abcdef');
+      await page.getByTestId('fingerprint-preset-save').click();
+      await createDialog.waitFor({ state: 'hidden' });
+      await page.getByText('测试预设', { exact: true }).first().waitFor();
+      assert.doesNotMatch(await page.locator('body').innerText(), /sk-preview-secret-1234567890abcdef/);
+      await page.getByRole('button', { name: '编辑预设 测试预设', exact: true }).click();
+      const editDialog = page.getByRole('dialog', { name: '编辑外部预设' });
+      await editDialog.waitFor();
+      await page.getByTestId('fingerprint-preset-keep-secret').waitFor();
+      if (viewport === wide) {
+        await page.getByText('保持已保存密钥', { exact: true }).waitFor();
+        await shot('fingerprint-preset-modal-edit-1440-light');
+      }
+      await editDialog.getByRole('button', { name: '取消', exact: true }).click();
+      await editDialog.waitFor({ state: 'hidden' });
+    }
+
+    // 编辑已选预设后立即刷新目标信息，并隔离旧结果。
+    await open(wide, 'light', 'fingerprint-preset-modal');
+    await page.getByTestId('fingerprint-target-preset:official').click();
+    await page.getByText('当前目标：官方生产 API · gpt-4o', { exact: true }).waitFor();
+    await page.getByTestId('fingerprint-run').click();
+    await page.getByTestId('fingerprint-cancel').waitFor();
+    await page.evaluate(() => window.preview.fingerprint.finish('match'));
+    await page.getByTestId('fingerprint-verdict').waitFor();
+    assert.match(await page.getByTestId('fingerprint-verdict').innerText(), /一致/);
+    await page.getByTestId('fingerprint-preset-edit-official').click();
+    const editSelected = page.getByRole('dialog', { name: '编辑外部预设' });
+    await editSelected.waitFor();
+    await page.getByTestId('fingerprint-preset-name').fill('官方生产 API 改');
+    await page.getByTestId('fingerprint-preset-base-url').fill('https://api.example.com/v2');
+    await page.getByTestId('fingerprint-preset-model').fill('gpt-4o-mini');
+    await page.getByTestId('fingerprint-preset-save').click();
+    await editSelected.waitFor({ state: 'hidden' });
+    await page.getByText('当前目标：官方生产 API 改 · gpt-4o-mini', { exact: true }).waitFor();
+    await page.getByTestId('fingerprint-verdict').waitFor({ state: 'hidden' });
+    assert.equal(await page.getByTestId('fingerprint-verdict').count(), 0, '编辑已选预设后旧结果应被隔离');
+
+    // 历史：列表/详情、导出、筛选、清空确认。
+    for (const viewport of [compact, wide]) {
+      for (const theme of ['light', 'dark']) {
+        await open(viewport, theme, 'fingerprint-history');
+        await page.getByTestId('fingerprint-tab-history').click();
+        await page.getByTestId('fingerprint-history').waitFor();
+        await page.getByText('跨家族疑似替换', { exact: true }).first().waitFor();
+        await page.getByText('判定变更', { exact: true }).first().waitFor();
+        await page.getByTestId('fingerprint-export').waitFor();
+        if (viewport.width >= 880) {
+          await page.getByTestId('fingerprint-verdict').waitFor();
+          await page.getByText('目标：claude / claude-sonnet-4-5（Paseo 模型）', { exact: true }).waitFor();
+          await page.getByText(/参考库版本：2026-12-01 · 告警：已发送/).waitFor();
+          if (theme === 'light') {
+            const historyStyles = await page.getByTestId('fingerprint-history-item-rec-cross').evaluate(el => {
+              const outer = el.parentElement;
+              const pillText = [...el.querySelectorAll('*')].find(node =>
+                node.childElementCount === 0 && node.textContent?.trim() === '判定变更');
+              let pill = pillText ?? null;
+              while (pill && getComputedStyle(pill).borderTopWidth === '0px') pill = pill.parentElement;
+              return {
+                outer: outer ? getComputedStyle(outer).backgroundColor : '',
+                inner: getComputedStyle(el).backgroundColor,
+                pillBorder: pill ? getComputedStyle(pill).borderTopWidth : '',
+                pillBackground: pill ? getComputedStyle(pill).backgroundColor : '',
+              };
+            });
+            assert.notEqual(historyStyles.outer, 'rgba(0, 0, 0, 0)', '选中历史行应整行高亮');
+            assert.equal(historyStyles.inner, 'rgba(0, 0, 0, 0)', '内层按钮背景应透明');
+            assert.equal(historyStyles.pillBorder, '1px', '判定变更胶囊应有边框');
+            assert.notEqual(historyStyles.pillBackground, historyStyles.outer, '判定变更胶囊应与选中行底色区分');
+          }
+          await shot(`fingerprint-history-${viewport.width}-${theme}`);
+        } else {
+          await shot(`fingerprint-history-${viewport.width}-${theme}`);
+          await page.getByTestId('fingerprint-history-item-rec-cross').click();
+          await page.getByTestId('fingerprint-history-back').waitFor();
+          await page.getByTestId('fingerprint-verdict').waitFor();
+          assert.match(await page.getByTestId('fingerprint-verdict').innerText(), /跨家族疑似替换/);
+          await shot(`fingerprint-history-${viewport.width}-${theme}-detail`);
+          await page.getByTestId('fingerprint-history-back').click();
+          await page.getByTestId('fingerprint-history-item-rec-cross').waitFor();
+        }
+        await assertNoOverflow(`fingerprint-history ${viewport.width}-${theme}`);
+        if (viewport === wide && theme === 'light') {
+          await page.getByTestId('fingerprint-export').click();
+          const message = page.getByTestId('fingerprint-export-message');
+          await message.waitFor();
+          assert.match(await message.innerText(), /^已导出 paseo-plus-fingerprint-\d{8}-\d{6}\.json$/);
+          const exported = await page.evaluate(() => window.preview.fingerprint.lastExport);
+          assert.equal(JSON.parse(exported.json).schema, 'paseo-plus.fingerprint.export.v1');
+          assert.doesNotMatch(exported.json, /sk-preview-secret|apiKey|blob/i);
+          await page.getByTestId('fingerprint-history-clear').click();
+          const dialog = page.getByRole('dialog', { name: '清空检测历史' });
+          await dialog.waitFor();
+          assert.match(await dialog.innerText(), /将删除全部 3 条检测记录，此操作不可撤销。/);
+          await shot('fingerprint-history-clear-1440-light');
+          await dialog.getByRole('button', { name: '取消', exact: true }).click();
+          await dialog.waitFor({ state: 'hidden' });
+          await page.getByTestId('fingerprint-history-filter').click();
+          await page.getByTestId('fingerprint-history-filter-preset:official').click();
+          await page.getByTestId('fingerprint-history-item-rec-match').waitFor();
+          await page.getByText('一致', { exact: true }).first().waitFor();
+          assert.equal(await page.getByTestId('fingerprint-verdict').getAttribute('role'), 'status');
+          assert.equal(await page.getByTestId('fingerprint-history-item-rec-cross').count(), 0);
+          await page.getByTestId('fingerprint-history-filter').click();
+          await page.getByTestId('fingerprint-history-filter-all').click();
+          await page.getByTestId('fingerprint-history-item-rec-cross').waitFor();
+          await page.getByTestId('fingerprint-history-clear').click();
+          const confirmDialog = page.getByRole('dialog', { name: '清空检测历史' });
+          await confirmDialog.getByRole('button', { name: '确认清空', exact: true }).click();
+          await confirmDialog.waitFor({ state: 'hidden' });
+          await page.getByText('暂无检测历史。完成一次检测后记录将自动保存在此处。', { exact: true }).waitFor();
+        }
+        if (viewport === compact && theme === 'light') {
+          await page.getByTestId('fingerprint-history-clear').click();
+          const dialog = page.getByRole('dialog', { name: '清空检测历史' });
+          await dialog.waitFor();
+          await shot('fingerprint-history-clear-390-light');
+          await dialog.getByRole('button', { name: '取消', exact: true }).click();
+          await dialog.waitFor({ state: 'hidden' });
+        }
+      }
+    }
+
+    // 设置页：参考库、离线目录校验、定时体检、缺失目标、告警。
+    for (const viewport of [compact, wide]) {
+      for (const theme of ['light', 'dark']) {
+        await open(viewport, theme, 'fingerprint-settings');
+        await page.getByTestId('fingerprint-tab-settings').click();
+        await page.getByTestId('fingerprint-settings').waitFor();
+        await page.getByText('参考库', { exact: true }).waitFor();
+        await page.getByText('定时体检', { exact: true }).waitFor();
+        await page.getByText('异常告警', { exact: true }).waitFor();
+        await page.getByText('已删除目标 old-preset · 目标已缺失', { exact: true }).waitFor();
+        await page.getByText(/已选 2 项/).waitFor();
+        await page.getByText('同家族疑似降级时告警', { exact: true }).waitFor();
+        await page.getByText('跨家族疑似替换时告警', { exact: true }).waitFor();
+        await page.getByText('非模型输出时告警', { exact: true }).waitFor();
+        await page.getByText(/就绪 · 来源：缓存 · 构建：2026-12-01/).waitFor();
+        await shot(`fingerprint-settings-${viewport.width}-${theme}`);
+        await assertNoOverflow(`fingerprint-settings ${viewport.width}-${theme}`);
+        if (viewport === wide && theme === 'light') {
+          const dirInput = page.getByTestId('fingerprint-settings-offline-dir');
+          await dirInput.fill('/path/to/missing');
+          await page.getByTestId('fingerprint-settings-check-dir').click();
+          await page.getByText('目录缺少必需文件：unified_bank.json', { exact: true }).waitFor();
+          await dirInput.fill('/path/to/bank');
+          await page.getByTestId('fingerprint-settings-check-dir').click();
+          await page.getByText('目录有效，已检测到参考库文件。', { exact: true }).waitFor();
+          await shot('fingerprint-settings-checkdir-1440-light');
+          const notModel = page.getByTestId('fingerprint-settings-alert-not_model');
+          await notModel.click();
+          await page.waitForFunction(() => window.preview.settingsSnapshot('fingerprint').values.alertVerdicts.includes('not_model'));
+          await page.getByTestId('fingerprint-settings-add-target').click();
+          const addDialog = page.getByRole('dialog', { name: '添加体检目标' });
+          await addDialog.waitFor();
+          await addDialog.getByRole('button', { name: /^添加 / }).first().click();
+          await addDialog.waitFor({ state: 'hidden' });
+          assert.equal(await page.evaluate(() => window.preview.settingsSnapshot('fingerprint').values.scheduleTargetKeys.length), 4);
+          await page.getByTestId('fingerprint-settings-remove-missing-preset:old-preset').click();
+          await page.waitForFunction(() => !window.preview.settingsSnapshot('fingerprint').values.scheduleTargetKeys.includes('preset:old-preset'));
+          await page.getByText('已删除目标 old-preset · 目标已缺失', { exact: true }).waitFor({ state: 'hidden' });
+        }
+      }
+    }
+
+    // 错误态：参考库不可用 + 状态订阅中断，重试恢复。
+    for (const viewport of [compact, wide]) {
+      for (const theme of ['light', 'dark']) {
+        await open(viewport, theme, 'fingerprint-error');
+        await page.getByText('实时状态连接中断：演示主机状态订阅中断', { exact: true }).waitFor();
+        await page.getByText('参考库不可用：在线加载参考库失败，且未配置离线目录。请检查网络连接或在「设置」中配置离线目录。', { exact: true }).waitFor();
+        await page.getByRole('button', { name: '前往设置', exact: true }).waitFor();
+        await page.getByRole('button', { name: '立即刷新', exact: true }).waitFor();
+        await shot(`fingerprint-error-${viewport.width}-${theme}`);
+        await assertNoOverflow(`fingerprint-error ${viewport.width}-${theme}`);
+        await page.getByTestId('fingerprint-status-retry').click();
+        await page.getByText('实时状态连接中断：演示主机状态订阅中断', { exact: true }).waitFor({ state: 'hidden' });
+        await page.getByText('参考库就绪', { exact: true }).waitFor();
+        if (viewport === wide && theme === 'light') await shot('fingerprint-error-1440-light-recovered');
+      }
+    }
+    await open(wide, 'light', 'fingerprint-error');
+    await page.getByTestId('fingerprint-bank-settings').click();
+    await page.getByTestId('fingerprint-settings').waitFor();
+    await page.getByText('参考库', { exact: true }).waitFor();
+  } finally {
+    await page.close();
+  }
+}
+
 await mkdir(join(shots, 'roles'), { recursive: true });
 await mkdir(join(shots, 'stats'), { recursive: true });
+await mkdir(join(shots, 'fingerprint'), { recursive: true });
 const server = await createServer({
   root: fileURLToPath(new URL('./', import.meta.url)),
   server: { host: '127.0.0.1', port: 0 },
@@ -1612,6 +2131,7 @@ try {
     const url = server.resolvedUrls.local[0];
     await check(await browser.newPage(), url);
     await checkMobileTouch(browser, url);
+    await checkFingerprint(browser, url);
     assert.deepEqual(errors, []);
     console.log('检查通过', shots);
   } finally {

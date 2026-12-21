@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore, type ComponentType } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 import { View, useWindowDimensions } from 'react-native';
 import type {
@@ -10,9 +10,9 @@ import type {
 import contribute from '../index.client';
 import { host, hosts, otherHost, scenario, sessions, theme, workspaces } from './fixtures';
 import {
-  appendSession, archiveCalls, ComposerContext, finishInitialization, finishLayout, readAutoProfileState,
-  readObserveCallCount, reconnect, recover, renameProfile, renameProfileOffline, RpcHost, settingsSnapshot,
-  toggleActivity, usage, workspaceArchiveCalls,
+  appendSession, archiveCalls, ComposerContext, finishInitialization, finishLayout, fingerprintPreview,
+  readAutoProfileState, readObserveCallCount, reconnect, recover, renameProfile, renameProfileOffline, RpcHost,
+  settingsSnapshot, toggleActivity, usage, workspaceArchiveCalls,
 } from './stubs/plugin-client';
 
 const screens = new Map<string, PluginScreenContribution>();
@@ -20,10 +20,11 @@ const settingsScreens = new Map<string, PluginSettingsScreenContribution>();
 const composerItems = new Map<string, PluginComposerItemContribution>();
 const composerPills = new Map<string, PluginComposerPillItemContribution>();
 const commandItems = new Map<string, PluginCommandCenterItemContribution>();
+const sidebars = new Map<string, PluginSidebarItemContribution>();
 const dock = scenario?.startsWith('stats-composer-dock');
 const settingsMode = scenario?.startsWith('settings');
 const autoProfileMode = scenario === 'auto-profile-composer';
-let sidebar: PluginSidebarItemContribution;
+const fingerprintMode = Boolean(scenario?.startsWith('fingerprint')) && scenario !== 'fingerprint-sidebar';
 let sidebarView: PluginSidebarViewContribution;
 const cleanup = contribute({
   addComposerItem(item: PluginComposerItemContribution) {
@@ -50,8 +51,9 @@ const cleanup = contribute({
     return () => { settingsScreens.delete(screen.id); };
   },
   addSidebarHeaderItem(item: PluginSidebarItemContribution) {
-    sidebar = item;
-    return () => {};
+    if (sidebars.has(item.id)) throw new Error('侧栏项重复注册：' + item.id);
+    sidebars.set(item.id, item);
+    return () => { sidebars.delete(item.id); };
   },
   addSidebarView(item: PluginSidebarViewContribution) {
     sidebarView = item;
@@ -133,6 +135,7 @@ const navigation: PluginHostNavigationActions = {
 Object.assign(window, { preview: { visits, archiveCalls, workspaceArchiveCalls, settingsSnapshot, usage, appendSession,
   finishInitialization, finishLayout, toggleActivity, reconnect, recover, renameProfile, renameProfileOffline,
   autoProfileState: readAutoProfileState, autoProfileObserveCalls: readObserveCallCount,
+  fingerprint: fingerprintPreview,
   draftAgent: (hostId?: string) => draftStores.get(hostId ?? host.id)?.getAgent() ?? null } });
 
 function DraftComposerPane({ compact }: { compact: boolean }) {
@@ -255,10 +258,18 @@ const viewNavigation = {
 };
 
 function Preview() {
-  const [route, openScreen] = useState<PluginOpenScreenInput>(() => settingsMode
-    ? { screenId: 'disclosure' } : { screenId: 'dashboard' });
+  const [route, openScreen] = useState<PluginOpenScreenInput>(() => fingerprintMode
+    ? { screenId: 'fingerprint' } : settingsMode ? { screenId: 'disclosure' } : { screenId: 'dashboard' });
   const { width } = useWindowDimensions();
   const props = { theme, host, layout: { compact: width < 880, platform: 'web' as const }, openScreen };
+  useEffect(() => {
+    (window as unknown as { preview: { openCommand?: (id: string) => void } }).preview.openCommand = (id: string) => {
+      const item = commandItems.get(id);
+      if (!item) throw new Error('未注册命令中心项：' + id);
+      if (item.context !== 'global') throw new Error('预览仅支持全局命令中心项：' + id);
+      item.onSelect({ context: 'global', openScreen } as Parameters<typeof item.onSelect>[0]);
+    };
+  }, [openScreen]);
   if (autoProfileMode) {
     return <div data-testid="auto-profile-composer-preview" style={{ display: 'flex', flexDirection: 'column', gap: 12,
       flex: 1, padding: 12, background: theme.colors.surface0, fontFamily: 'system-ui', color: theme.colors.foreground }}>
@@ -280,9 +291,8 @@ function Preview() {
   if (!settings && !screen) throw new Error('页面未注册 ' + route.screenId);
   const Settings = settings?.Component;
   const Screen = screen?.Component;
-  const Sidebar = sidebar.Component;
   const SidebarView = sidebarView.Component;
-  const forceSidebar = scenario === 'sidebar' || scenario === 'sidebar-compact';
+  const forceSidebar = scenario === 'sidebar' || scenario === 'sidebar-compact' || scenario === 'fingerprint-sidebar';
   const compactSidebarOnly = forceSidebar && props.layout.compact;
   const showSidebar = forceSidebar || ((scenario === 'hosts' || scenario === 'activity' ||
     (settingsMode && route.screenId !== 'disclosure')) && !props.layout.compact);
@@ -291,8 +301,11 @@ function Preview() {
     {showSidebar && <View style={{ width: compactSidebarOnly ? undefined : sidebarWidth, flex: compactSidebarOnly ? 1 : undefined,
       borderRightWidth: compactSidebarOnly ? 0 : 1, borderColor: theme.colors.border,
       backgroundColor: theme.colors.surface1, padding: 8, gap: 8 }}>
-      <Sidebar {...props} currentScreen={{ ...route, params: route.params ?? {} }}
-        openPopover={() => { throw new Error('预览不支持弹出层'); }} />
+      {[...sidebars.values()].map(item => {
+        const SidebarComponent = item.Component;
+        return <SidebarComponent key={item.id} {...props} currentScreen={{ ...route, params: route.params ?? {} }}
+          openPopover={() => { throw new Error('预览不支持弹出层'); }} />;
+      })}
       <View style={{ height: 1, backgroundColor: theme.colors.border }} />
       <SidebarView theme={theme} layout={props.layout}
         active={{ workspace: workspaces[0]?.ref ?? null, agent: null }}
