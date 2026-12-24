@@ -8,7 +8,7 @@ Multi-host session tree, team dashboard, session usage analytics, auto-profile i
 
 [![Version: v0.2.0](https://img.shields.io/badge/version-v0.2.0-2563eb?style=flat-square)](https://github.com/YatsukiRenka/paseo-plus/tags)
 [![Paseo: >=0.21.3](https://img.shields.io/badge/Paseo-%3E%3D0.21.3-2563eb?style=flat-square)](https://paseo.sh/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-64748b?style=flat-square)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-64748b?style=flat-square)](LICENSE)
 
 </div>
 
@@ -67,7 +67,7 @@ The interface supports English and Simplified Chinese, following Paseo's languag
 | Supported clients | Desktop, Web, iOS, Android |
 | Runtime dependencies | `lmfpd-sdk@^0.4.0` |
 | Build step | `npm ci --omit=dev --ignore-scripts` |
-| License | [MIT](LICENSE) |
+| License | [MITNC-1.0](LICENSE) |
 
 ## Installation
 
@@ -179,4 +179,4 @@ dev/       Preview stubs, fixtures and Playwright capture scripts
 
 ## License
 
-MIT © 2026 YatsukiRenka. See [LICENSE](LICENSE).
+MIT + NO CLAUDE (MITNC-1.0) © 2026 YatsukiRenka. See [LICENSE](LICENSE).

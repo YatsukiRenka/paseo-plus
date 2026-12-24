@@ -8,7 +8,7 @@
 
 [![版本：v0.2.0](https://img.shields.io/badge/version-v0.2.0-2563eb?style=flat-square)](https://github.com/YatsukiRenka/paseo-plus/tags)
 [![Paseo：>=0.21.3](https://img.shields.io/badge/Paseo-%3E%3D0.21.3-2563eb?style=flat-square)](https://paseo.sh/)
-[![许可证：MIT](https://img.shields.io/badge/license-MIT-64748b?style=flat-square)](LICENSE)
+[![许可证：MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-64748b?style=flat-square)](LICENSE)
 
 </div>
 
@@ -67,7 +67,7 @@
 | 支持的客户端 | 桌面端、Web、iOS、Android |
 | 运行时依赖 | `lmfpd-sdk@^0.4.0` |
 | 构建步骤 | `npm ci --omit=dev --ignore-scripts` |
-| 许可证 | [MIT](LICENSE) |
+| 许可证 | [MITNC-1.0](LICENSE) |
 
 ## 安装
 
@@ -179,4 +179,4 @@ dev/      预览桩、样例数据与 Playwright 截图脚本
 
 ## 许可证
 
-MIT © 2026 YatsukiRenka。详见 [LICENSE](LICENSE)。
+MIT + NO CLAUDE (MITNC-1.0) © 2026 YatsukiRenka。详见 [LICENSE](LICENSE)。

@@ -2,7 +2,7 @@
   "name": "paseo-plus",
   "version": "0.2.0",
   "description": "Multi-host session tree, team dashboard, session usage analytics, auto-profile injection, in-project worktrees, and model fingerprint detection.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "author": "YatsukiRenka",
   "repository": "https://github.com/YatsukiRenka/paseo-plus",
   "files": [
